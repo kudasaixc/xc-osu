@@ -1,11 +1,17 @@
-// xc-osu! server: client telemetry (frame pacing, stutters, hardware, boot timings, errors). xc softworks (kudasaixc)
+// xc-osu! server: client telemetry ingestion & retention (frame pacing, stutters, boot timings, scrubbed errors). xc softworks (kudasaixc)
 //
-// Anonymous by construction: a session is a random id made by the page, an install is a random id kept in the browser's
-// localStorage. The request's address is never read, nothing here is tied to an account. Kept in its own tm_* tables
-// (no reference to any game table) so it can be dropped, copied or analysed (tools/tmreport.py) on its own.
+// Privacy-first design:
+// - Optional performance telemetry is opt-in on the client and carries no account id, username, email, or persistent install id.
+// - IP addresses are NEVER stored in telemetry tables. To count distinct contributors inside a fixed weekly window without
+//   persistent device fingerprinting, an ephemeral weekly HMAC bucket is derived at ingestion using a per-week server salt
+//   stored in tm_window_salts and destroyed after the window closes.
+// - Raw optional telemetry expires automatically after TelemetryOptions.RetentionDays (default 30 days).
 
+using System.Security.Cryptography;
+using System.Text;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using Npgsql;
 using XcOsu.Server.Data;
 
 namespace XcOsu.Server.Services
@@ -15,33 +21,37 @@ namespace XcOsu.Server.Services
         public const int MAX_BODY_BYTES = 512 * 1024;
         private const int max_items = 4000;
         private const int max_item_chars = 24 * 1024;
-        private const long max_session_bytes = 40L * 1024 * 1024;
-        private const long max_daily_bytes = 400L * 1024 * 1024;
-        private const long max_db_bytes = 3L * 1024 * 1024 * 1024;
-        private const int retention_days = 45;
 
         private readonly Db db;
         private readonly ILogger<Telemetry> log;
+        private readonly TelemetryOptions options;
         private readonly object writeLock = new object();
-        private readonly System.Threading.Channels.Channel<(string Body, TaskCompletionSource<long?> Result)> ingestQueue =
-            System.Threading.Channels.Channel.CreateBounded<(string, TaskCompletionSource<long?>)>(32);
+        private readonly System.Threading.Channels.Channel<(string Body, string? ClientKey, TaskCompletionSource<IngestResult> Result)> ingestQueue =
+            System.Threading.Channels.Channel.CreateBounded<(string, string?, TaskCompletionSource<IngestResult>)>(32);
         private readonly Timer purgeTimer;
 
         private long dayBytes;
         private int day;
 
-        public Telemetry(Db db, ILogger<Telemetry> log)
+        public TelemetryOptions Options => options;
+
+        public readonly record struct IngestResult(long? Seq, int StatusCode, string? Error = null);
+        public readonly record struct PurgeResult(long RawRowsDeleted, long AggregateWindowsDeleted, long ExpiredSaltsDeleted);
+
+        public Telemetry(Db db, ILogger<Telemetry> log, TelemetryOptions? options = null)
         {
+            this.db = db;
             this.log = log;
+            this.options = options ?? new TelemetryOptions();
+
             _ = Task.Run(async () =>
             {
                 await foreach (var request in ingestQueue.Reader.ReadAllAsync())
                 {
-                    try { request.Result.TrySetResult(Ingest(request.Body)); }
+                    try { request.Result.TrySetResult(Ingest(request.Body, request.ClientKey)); }
                     catch (Exception e) { request.Result.TrySetException(e); }
                 }
             });
-            this.db = db;
 
             using (var c = open())
             {
@@ -58,10 +68,10 @@ namespace XcOsu.Server.Services
                 }
             }
 
-            purgeTimer = new Timer(_ => purge(), null, TimeSpan.FromMinutes(2), TimeSpan.FromHours(1));
+            purgeTimer = new Timer(_ => PurgeNow(), null, TimeSpan.FromMinutes(2), TimeSpan.FromHours(1));
         }
 
-        private Npgsql.NpgsqlConnection open() => db.Open();
+        private NpgsqlConnection open() => db.Open();
 
         private static readonly string[] schema =
         {
@@ -85,6 +95,14 @@ namespace XcOsu.Server.Services
                 info TEXT
             )
             """,
+            // Non-destructive privacy & classification extensions on tm_sessions.
+            "ALTER TABLE tm_sessions ADD COLUMN IF NOT EXISTS contributor_bucket TEXT",
+            "ALTER TABLE tm_sessions ADD COLUMN IF NOT EXISTS gpu_category TEXT",
+            "ALTER TABLE tm_sessions ADD COLUMN IF NOT EXISTS resolution_bucket TEXT",
+            "ALTER TABLE tm_sessions ADD COLUMN IF NOT EXISTS refresh_bucket TEXT",
+            "ALTER TABLE tm_sessions ADD COLUMN IF NOT EXISTS browser_family TEXT",
+            "ALTER TABLE tm_sessions ADD COLUMN IF NOT EXISTS renderer_backend TEXT",
+            "ALTER TABLE tm_sessions ADD COLUMN IF NOT EXISTS hw_accel_failed SMALLINT NOT NULL DEFAULT 0",
             """
             CREATE TABLE IF NOT EXISTS tm_windows (
                 id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
@@ -115,18 +133,94 @@ namespace XcOsu.Server.Services
                 data TEXT
             )
             """,
+            // Ephemeral per-week salts used exclusively to count distinct contributors inside one fixed window, then wiped.
+            """
+            CREATE TABLE IF NOT EXISTS tm_window_salts (
+                window_id TEXT PRIMARY KEY,
+                secret_hex TEXT NOT NULL,
+                closes_at BIGINT NOT NULL,
+                finalized_at BIGINT
+            )
+            """,
+            // Fixed aggregation windows with publication delay enforcement.
+            """
+            CREATE TABLE IF NOT EXISTS tm_public_windows (
+                window_id TEXT PRIMARY KEY,
+                window_start BIGINT NOT NULL,
+                window_end BIGINT NOT NULL,
+                publish_after BIGINT NOT NULL,
+                aggregated_at BIGINT NOT NULL,
+                status TEXT NOT NULL,
+                total_qualifying_sessions BIGINT NOT NULL DEFAULT 0,
+                total_suppressed_cohorts INT NOT NULL DEFAULT 0,
+                config_json TEXT NOT NULL DEFAULT '{}'
+            )
+            """,
+            // Aggregated cohorts (both published and suppressed; public API only exposes suppressed = 0 after publish_after).
+            """
+            CREATE TABLE IF NOT EXISTS tm_public_cohorts (
+                id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+                window_id TEXT NOT NULL REFERENCES tm_public_windows(window_id) ON DELETE CASCADE,
+                workload TEXT NOT NULL,
+                dimension TEXT NOT NULL,
+                category TEXT NOT NULL,
+                qualifying_sessions BIGINT NOT NULL DEFAULT 0,
+                distinct_contributors BIGINT NOT NULL DEFAULT 0,
+                qualifying_windows BIGINT NOT NULL DEFAULT 0,
+                qualifying_seconds DOUBLE PRECISION NOT NULL DEFAULT 0,
+                frame_count BIGINT NOT NULL DEFAULT 0,
+                presented_frames BIGINT NOT NULL DEFAULT 0,
+                late_frames BIGINT NOT NULL DEFAULT 0,
+                draw_interval_sum DOUBLE PRECISION NOT NULL DEFAULT 0,
+                update_frames BIGINT NOT NULL DEFAULT 0,
+                draw_hist TEXT NOT NULL,
+                update_hist TEXT NOT NULL,
+                suppressed SMALLINT NOT NULL DEFAULT 1,
+                suppression_reason TEXT
+            )
+            """,
+            // Ingestion health counters (aggregate daily counters, zero PII).
+            """
+            CREATE TABLE IF NOT EXISTS tm_ingest_stats (
+                day_utc TEXT PRIMARY KEY,
+                accepted_batches BIGINT NOT NULL DEFAULT 0,
+                rejected_batches BIGINT NOT NULL DEFAULT 0,
+                invalid_payloads BIGINT NOT NULL DEFAULT 0,
+                flood_rejections BIGINT NOT NULL DEFAULT 0,
+                accepted_windows BIGINT NOT NULL DEFAULT 0,
+                invalid_windows_dropped BIGINT NOT NULL DEFAULT 0,
+                accepted_events BIGINT NOT NULL DEFAULT 0,
+                bytes_ingested BIGINT NOT NULL DEFAULT 0
+            )
+            """,
+            // Aggregation and retention job execution log for administrative visibility.
+            """
+            CREATE TABLE IF NOT EXISTS tm_job_runs (
+                id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+                job_type TEXT NOT NULL,
+                started_at BIGINT NOT NULL,
+                finished_at BIGINT,
+                status TEXT NOT NULL,
+                rows_processed BIGINT NOT NULL DEFAULT 0,
+                rows_deleted BIGINT NOT NULL DEFAULT 0,
+                details TEXT
+            )
+            """,
             "CREATE INDEX IF NOT EXISTS tm_windows_sid ON tm_windows (sid, at)",
             "CREATE INDEX IF NOT EXISTS tm_events_sid ON tm_events (sid, at)",
             "CREATE INDEX IF NOT EXISTS tm_events_kind ON tm_events (kind, at)",
             "CREATE INDEX IF NOT EXISTS tm_sessions_seen ON tm_sessions (last_seen)",
+            "CREATE INDEX IF NOT EXISTS tm_sessions_build ON tm_sessions (build, first_seen)",
             "CREATE INDEX IF NOT EXISTS tm_windows_at ON tm_windows (at)",
             "CREATE INDEX IF NOT EXISTS tm_events_at ON tm_events (at)",
-            // installs are no longer followed from one session to the next: forget the identifiers kept before.
+            "CREATE INDEX IF NOT EXISTS tm_public_cohorts_win ON tm_public_cohorts (window_id, workload, dimension, suppressed)",
+            "CREATE INDEX IF NOT EXISTS tm_job_runs_type ON tm_job_runs (job_type, started_at DESC)",
+            // Ensure legacy installation IDs remain erased.
             "UPDATE tm_sessions SET iid = NULL WHERE iid IS NOT NULL",
         };
 
         private static readonly System.Text.RegularExpressions.Regex secrets = new(
-            @"(?i)(bearer\s+|access_token=|refresh_token=|token=|password=)[^\s""&]+|[0-9a-f]{32,}|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}",
+            @"(?i)(bearer\s+|access_token=|refresh_token=|token=|password=|secret=|authorization=)[^\s""&]+|[0-9a-f]{32,}|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}",
             System.Text.RegularExpressions.RegexOptions.Compiled, TimeSpan.FromMilliseconds(200));
 
         /// <summary>Error texts can quote a URL with a token, a hash or an address: those parts are blanked before anything is stored.</summary>
@@ -140,10 +234,8 @@ namespace XcOsu.Server.Services
         private static bool validId(string? s)
         {
             if (s == null || s.Length < 16 || s.Length > 40) return false;
-
             foreach (char ch in s)
                 if (!(ch is >= '0' and <= '9' or >= 'a' and <= 'f' or '-')) return false;
-
             return true;
         }
 
@@ -151,76 +243,252 @@ namespace XcOsu.Server.Services
 
         private static string? str(JToken? t, int max = 120) => t == null || t.Type == JTokenType.Null ? null : cut(t.Type == JTokenType.String ? t.Value<string>() : t.ToString(Formatting.None), max);
 
-        private static double? num(JToken? t) => t != null && t.Type is JTokenType.Integer or JTokenType.Float ? t!.Value<double>() : null;
-
-        /// <summary>Stores one batch. Returns the highest sequence number stored for the session (what the page may forget), or null when refused.</summary>
-        public async Task<long?> IngestAsync(string body, CancellationToken ct)
+        private static double? num(JToken? t)
         {
-            var result = new TaskCompletionSource<long?>(TaskCreationOptions.RunContinuationsAsynchronously);
-            if (!ingestQueue.Writer.TryWrite((body, result))) throw new BadHttpRequestException("Telemetry busy", 429);
+            if (t == null || t.Type is not (JTokenType.Integer or JTokenType.Float)) return null;
+            double v = t.Value<double>();
+            return double.IsFinite(v) ? v : null;
+        }
+
+        private static void recordIngestStats(NpgsqlConnection c, long nowMs, long acceptedBatches = 0, long rejectedBatches = 0,
+            long invalidPayloads = 0, long floodRejections = 0, long acceptedWindows = 0, long invalidWindowsDropped = 0,
+            long acceptedEvents = 0, long bytesIngested = 0)
+        {
+            string dayUtc = DateTimeOffset.FromUnixTimeMilliseconds(nowMs).UtcDateTime.ToString("yyyy-MM-dd");
+            c.Exec("""
+                INSERT INTO tm_ingest_stats (day_utc, accepted_batches, rejected_batches, invalid_payloads, flood_rejections,
+                                             accepted_windows, invalid_windows_dropped, accepted_events, bytes_ingested)
+                VALUES (@d, @ab, @rb, @ip, @fr, @aw, @iw, @ae, @bi)
+                ON CONFLICT (day_utc) DO UPDATE SET
+                    accepted_batches = tm_ingest_stats.accepted_batches + EXCLUDED.accepted_batches,
+                    rejected_batches = tm_ingest_stats.rejected_batches + EXCLUDED.rejected_batches,
+                    invalid_payloads = tm_ingest_stats.invalid_payloads + EXCLUDED.invalid_payloads,
+                    flood_rejections = tm_ingest_stats.flood_rejections + EXCLUDED.flood_rejections,
+                    accepted_windows = tm_ingest_stats.accepted_windows + EXCLUDED.accepted_windows,
+                    invalid_windows_dropped = tm_ingest_stats.invalid_windows_dropped + EXCLUDED.invalid_windows_dropped,
+                    accepted_events = tm_ingest_stats.accepted_events + EXCLUDED.accepted_events,
+                    bytes_ingested = tm_ingest_stats.bytes_ingested + EXCLUDED.bytes_ingested
+                """,
+                ("@d", dayUtc), ("@ab", acceptedBatches), ("@rb", rejectedBatches), ("@ip", invalidPayloads),
+                ("@fr", floodRejections), ("@aw", acceptedWindows), ("@iw", invalidWindowsDropped),
+                ("@ae", acceptedEvents), ("@bi", bytesIngested));
+        }
+
+        private static string? computeContributorBucket(NpgsqlConnection c, long nowMs, string? clientKey, string? browserFamily)
+        {
+            if (string.IsNullOrWhiteSpace(clientKey) || clientKey == "unknown") return null;
+            var (windowId, _, endMs) = TelemetryClassifier.WeekWindowFor(nowMs);
+            string? secretHex = c.Scalar<string>("SELECT secret_hex FROM tm_window_salts WHERE window_id = @w", ("@w", windowId));
+            if (secretHex == null)
+            {
+                secretHex = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+                c.Exec("INSERT INTO tm_window_salts (window_id, secret_hex, closes_at) VALUES (@w, @s, @e) ON CONFLICT (window_id) DO NOTHING",
+                    ("@w", windowId), ("@s", secretHex), ("@e", endMs));
+                secretHex = c.Scalar<string>("SELECT secret_hex FROM tm_window_salts WHERE window_id = @w", ("@w", windowId)) ?? secretHex;
+            }
+            byte[] keyBytes = Convert.FromHexString(secretHex);
+            byte[] msgBytes = Encoding.UTF8.GetBytes($"{windowId}|{clientKey}|{browserFamily ?? "Other"}");
+            // Truncated HMAC scoped strictly to one UTC week; cannot be reversed or linked across weeks.
+            return windowId + ":" + Convert.ToHexString(HMACSHA256.HashData(keyBytes, msgBytes), 0, 8).ToLowerInvariant();
+        }
+
+        /// <summary>Minimizes session metadata before storage (removes full raw UA, server URLs, and sensitive tokens).</summary>
+        private static JObject sanitizeMeta(JObject meta, string browserNormalized, string browserFamily, string gpuCategory, string resBucket, string refreshBucket)
+        {
+            var clean = new JObject();
+            if (str(meta["build"], 60) is string b) clean["build"] = b;
+            if (str(meta["channel"], 32) is string ch) clean["channel"] = ch;
+            if (meta["boot"] is JObject boot && num(boot["ms"]) is double bms && bms is > 0 and < 600_000)
+                clean["boot"] = new JObject { ["ms"] = Math.Round(bms, 1) };
+            if (meta["outboxDropped"] is JToken od && num(od) is double odn && odn > 0)
+                clean["outboxDropped"] = (long)odn;
+
+            if (meta["hw"] is JObject hw)
+            {
+                var cleanHw = new JObject
+                {
+                    ["browser"] = browserNormalized,
+                    ["browserFamily"] = browserFamily,
+                    ["gpuCategory"] = gpuCategory,
+                    ["resolutionBucket"] = resBucket,
+                    ["refreshBucket"] = refreshBucket,
+                };
+                if (str(hw["gpu"], 200) is string g) cleanHw["gpu"] = g;
+                if (num(hw["cores"]) is double co && co is >= 1 and <= 256) cleanHw["cores"] = Math.Round(co);
+                if (num(hw["ram"]) is double ra && ra is >= 0.25 and <= 1024) cleanHw["ram"] = ra;
+                if (num(hw["dpr"]) is double dpr && dpr is >= 0.25 and <= 6) cleanHw["dpr"] = Math.Round(dpr, 2);
+                if (num(hw["width"]) is double w && w is >= 100 and <= 16384) cleanHw["width"] = Math.Round(w);
+                if (num(hw["height"]) is double h && h is >= 100 and <= 16384) cleanHw["height"] = Math.Round(h);
+                if (num(hw["refresh"]) is double rf && rf is >= 15 and <= 1000) cleanHw["refresh"] = Math.Round(rf);
+                if (str(hw["os"], 40) is string os) cleanHw["os"] = os;
+                clean["hw"] = cleanHw;
+            }
+
+            if (meta["options"] is JObject opts)
+            {
+                // Allowlist technical rendering/performance options only (never server URL or personal preferences).
+                var cleanOpts = new JObject();
+                foreach (string k in new[] { "frameSync", "maxDrawHz", "maxUpdateHz", "inactiveHz", "renderScale", "workers", "cpuCount", "threadPoolMax", "softHeap", "hardHeap", "nursery", "gpu", "lowLatency", "iosCompat", "msaa", "fullscreen", "audioLatency", "audioHz" })
+                    if (opts[k] != null) cleanOpts[k] = opts[k]!.DeepClone();
+                clean["options"] = cleanOpts;
+            }
+            return clean;
+        }
+
+        public async Task<IngestResult> IngestAsync(string body, string? clientKey, CancellationToken ct)
+        {
+            var result = new TaskCompletionSource<IngestResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!ingestQueue.Writer.TryWrite((body, clientKey, result)))
+                return new IngestResult(null, 429, "Telemetry queue busy");
             return await result.Task.WaitAsync(ct);
         }
 
-        public long? Ingest(string body)
-        {
-            JObject root;
+        public Task<long?> IngestAsync(string body, CancellationToken ct) =>
+            IngestAsync(body, null, ct).ContinueWith(t =>
+            {
+                if (t.Result.StatusCode == 429) throw new BadHttpRequestException("Telemetry busy", 429);
+                return t.Result.Seq;
+            }, ct);
 
+        public IngestResult Ingest(string body, string? clientKey = null)
+        {
+            long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            JObject root;
             try
             {
                 root = JObject.Parse(body);
             }
             catch (JsonException)
             {
-                return null;
+                recordInvalidSafe(now, invalidPayload: true);
+                return new IngestResult(null, 400, "Invalid JSON");
             }
 
-            string? sid = root.Value<string>("sid");
-            if (!validId(sid)) return null;
+            string? sid = root["sid"]?.Type == JTokenType.String ? root.Value<string>("sid") : null;
+            if (!validId(sid))
+            {
+                recordInvalidSafe(now, invalidPayload: true);
+                return new IngestResult(null, 400, "Invalid session id");
+            }
 
-            // an install id would follow one browser across sessions: it is not kept (sessions stay unlinked).
+            // Per-session flooding protection in addition to IP rate limit.
+            if (!AbuseGuard.Allow("tm-sid:" + sid, options.MaxBatchesPerSessionPerMinute, TimeSpan.FromMinutes(1)))
+            {
+                recordInvalidSafe(now, flood: true);
+                return new IngestResult(null, 429, "Session telemetry rate exceeded");
+            }
+
+            // Validate item array structure upfront so malformed batches return 400 cleanly.
+            if (root["items"] is JToken itemsTok && itemsTok.Type != JTokenType.Null)
+            {
+                if (itemsTok is not JArray arr)
+                {
+                    recordInvalidSafe(now, invalidPayload: true);
+                    return new IngestResult(null, 400, "Invalid items");
+                }
+                foreach (var tok in arr)
+                {
+                    if (tok is not JObject obj) continue;
+                    if (obj["q"] is JToken qt && qt.Type != JTokenType.Null && qt.Type != JTokenType.Integer)
+                    {
+                        recordInvalidSafe(now, invalidPayload: true);
+                        return new IngestResult(null, 400, "Invalid sequence number");
+                    }
+                }
+            }
+
+            // Never store installation IDs: sessions remain unlinked across restarts.
             string? iid = null;
-
-            long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
             lock (writeLock)
             {
                 int today = (int)(now / 86400000);
                 if (today != day) { day = today; dayBytes = 0; }
-                if (dayBytes > max_daily_bytes) return null;
+                if (dayBytes > options.MaxDailyBytes)
+                {
+                    recordInvalidSafe(now, flood: true);
+                    return new IngestResult(null, 429, "Daily telemetry budget reached");
+                }
                 dayBytes += body.Length;
 
                 using var c = open();
                 using var tx = c.BeginTransaction();
 
-                c.Exec("INSERT INTO tm_sessions (sid, iid, first_seen, last_seen) VALUES (@s, @i, @n, @n) ON CONFLICT (sid) DO NOTHING", ("@s", sid), ("@i", iid), ("@n", now));
+                c.Exec("INSERT INTO tm_sessions (sid, iid, first_seen, last_seen) VALUES (@s, @i, @n, @n) ON CONFLICT (sid) DO NOTHING",
+                    ("@s", sid), ("@i", iid), ("@n", now));
 
                 // the session row is locked for the batch, so two server instances cannot interleave one session's sequence.
-                var (lastSeq, bytes) = c.Query("SELECT last_seq, bytes FROM tm_sessions WHERE sid = @s FOR UPDATE", r => (r.GetInt64(0), r.GetInt64(1)), ("@s", sid)).Single();
-                if (bytes > max_session_bytes) return lastSeq;
+                var (lastSeq, bytes, existingBucket) = c.Query("SELECT last_seq, bytes, contributor_bucket FROM tm_sessions WHERE sid = @s FOR UPDATE",
+                    r => (r.GetInt64(0), r.GetInt64(1), r.IsDBNull(2) ? null : r.GetString(2)), ("@s", sid)).Single();
+                if (bytes > options.MaxSessionBytes)
+                {
+                    recordIngestStats(c, now, rejectedBatches: 1, floodRejections: 1);
+                    tx.Commit();
+                    return new IngestResult(lastSeq, 200);
+                }
+
+                string? browserFamily = null;
+                double? inferredRefresh = null;
 
                 if (root["meta"] is JObject meta)
                 {
                     var hw = meta["hw"] as JObject;
+                    string? rawGpu = str(hw?["gpu"], 200);
+                    string? rawBrowser = str(hw?["browser"], 260);
+                    var (fam, normBrowser) = TelemetryClassifier.NormalizeBrowser(rawBrowser);
+                    browserFamily = fam;
+                    string gpuCategory = TelemetryClassifier.ClassifyGpuCategory(rawGpu);
+                    string backend = TelemetryClassifier.ClassifyRendererBackend(rawGpu);
+                    short hwAccelFailed = TelemetryClassifier.IsSoftwareRenderer(rawGpu) ? (short)1 : (short)0;
+                    string resBucket = TelemetryClassifier.ClassifyResolutionBucket(num(hw?["width"]), num(hw?["height"]), num(hw?["dpr"]));
+                    double? refreshVal = num(hw?["refresh"]);
+                    string refreshBucket = TelemetryClassifier.ClassifyRefreshBucket(refreshVal);
+                    double? bootMs = num((meta["boot"] as JObject)?["ms"]);
+                    if (bootMs is <= 0 or > 600_000) bootMs = null;
+
+                    var sanitizedMeta = sanitizeMeta(meta, normBrowser, fam, gpuCategory, resBucket, refreshBucket);
+                    string? contributorBucket = existingBucket ?? computeContributorBucket(c, now, clientKey, fam);
+
                     c.Exec("""
-                        UPDATE tm_sessions SET build = @build, channel = @channel, gpu = @gpu, cores = @cores, ram = @ram, browser = @browser, os = @os,
-                                               refresh = COALESCE(@refresh, refresh), boot_ms = COALESCE(@boot, boot_ms), info = @info
+                        UPDATE tm_sessions
+                        SET build = @build, channel = @channel, gpu = @gpu, cores = @cores, ram = @ram,
+                            browser = @browser, os = @os, refresh = COALESCE(@refresh, refresh),
+                            boot_ms = COALESCE(@boot, boot_ms), info = @info,
+                            contributor_bucket = COALESCE(contributor_bucket, @cb),
+                            gpu_category = @gc, resolution_bucket = @resb,
+                            refresh_bucket = CASE WHEN @refb <> 'unknown' THEN @refb ELSE COALESCE(refresh_bucket, 'unknown') END,
+                            browser_family = @bf, renderer_backend = @rb, hw_accel_failed = @haf
                         WHERE sid = @s
                         """,
                         ("@s", sid),
-                        ("@build", str(meta["build"], 40)),
-                        ("@channel", str(meta["channel"], 40)),
-                        ("@gpu", str(hw?["gpu"], 200)),
-                        ("@cores", num(hw?["cores"])),
-                        ("@ram", num(hw?["ram"])),
-                        ("@browser", str(hw?["browser"], 120)),
-                        ("@os", str(hw?["os"], 80)),
-                        ("@refresh", num(hw?["refresh"])),
-                        ("@boot", num((meta["boot"] as JObject)?["ms"])),
-                        ("@info", cut(redact(meta.ToString(Formatting.None)), 64 * 1024)));
+                        ("@build", str(meta["build"], 60)),
+                        ("@channel", str(meta["channel"], 32)),
+                        ("@gpu", rawGpu),
+                        ("@cores", num(hw?["cores"]) is double cr && cr is >= 1 and <= 256 ? cr : null),
+                        ("@ram", num(hw?["ram"]) is double rm && rm is >= 0.25 and <= 1024 ? rm : null),
+                        ("@browser", cut(normBrowser, 80)),
+                        ("@os", str(hw?["os"], 40)),
+                        ("@refresh", refreshVal is >= 15 and <= 1000 ? refreshVal : null),
+                        ("@boot", bootMs),
+                        ("@info", cut(redact(sanitizedMeta.ToString(Formatting.None)), 32 * 1024)),
+                        ("@cb", contributorBucket),
+                        ("@gc", gpuCategory),
+                        ("@resb", resBucket),
+                        ("@refb", refreshBucket),
+                        ("@bf", fam),
+                        ("@rb", backend),
+                        ("@haf", hwAccelFailed));
+                }
+                else if (existingBucket == null && !string.IsNullOrWhiteSpace(clientKey))
+                {
+                    string? cb = computeContributorBucket(c, now, clientKey, "Other");
+                    if (cb != null)
+                        c.Exec("UPDATE tm_sessions SET contributor_bucket = @cb WHERE sid = @s AND contributor_bucket IS NULL", ("@cb", cb), ("@s", sid));
                 }
 
                 long maxSeq = lastSeq;
                 int stored = 0;
+                long acceptedWindows = 0, droppedWindows = 0, acceptedEvents = 0;
 
                 if (root["items"] is JArray items)
                 {
@@ -230,20 +498,35 @@ namespace XcOsu.Server.Services
                         if (token is not JObject item) continue;
 
                         long q = item.Value<long?>("q") ?? 0;
-                        // already stored: the page re-sends whatever was not acknowledged (closed tab, lost reply)
                         if (q <= maxSeq) continue;
                         if (q > maxSeq) maxSeq = q;
 
-                        long at = item.Value<long?>("at") ?? now;
+                        long rawAt = item.Value<long?>("at") ?? now;
+                        // Reject absurd clock skew (older than 7d or >5min in the future) by clamping to server time.
+                        long at = (rawAt < now - 7L * 86400_000 || rawAt > now + 300_000) ? now : rawAt;
 
                         switch (item.Value<string>("k"))
                         {
                             case "w":
                             {
+                                // Strip unnecessary battery info if sent by an older cached client.
+                                if (item["js"] is JObject jsObj) jsObj.Remove("bat");
+
+                                // Allow minimal legacy test window (e.g. telemetry-server-test.py) when dur is absent,
+                                // while strictly validating any window carrying dur/per/histograms.
+                                if (item["dur"] != null && !TelemetryClassifier.ValidateWindowPayload(item, out _))
+                                {
+                                    droppedWindows++;
+                                    break;
+                                }
+
                                 var th = item["th"] as JObject;
                                 var draw = th?["draw"] as JObject;
+                                if (num(item["per"]) is double per && per is > 1 and < 120)
+                                    inferredRefresh = 1000.0 / per;
+
                                 string data = item.ToString(Formatting.None);
-                                if (data.Length > max_item_chars) break;
+                                if (data.Length > max_item_chars) { droppedWindows++; break; }
 
                                 c.Exec("""
                                     INSERT INTO tm_windows (sid, at, scr, ov, play, hidden, late, empty, draw_max, update_max, gc_pause, data)
@@ -256,83 +539,151 @@ namespace XcOsu.Server.Services
                                     ("@gp", num((item["gc"] as JObject)?["pause"])),
                                     ("@data", data));
                                 stored++;
+                                acceptedWindows++;
                                 break;
                             }
 
                             case "s":
                             {
                                 if (item["sp"] is not JArray spikes) break;
-
                                 foreach (var st in spikes)
                                 {
                                     if (st is not JObject sp || stored >= max_items) continue;
+                                    long spAt = sp.Value<long?>("at") ?? at;
+                                    if (spAt < now - 7L * 86400_000 || spAt > now + 300_000) spAt = at;
+                                    double? spMs = num(sp["ms"]);
+                                    if (spMs is < 0 or > 600_000) continue;
 
                                     c.Exec("INSERT INTO tm_events (sid, at, kind, name, ms, scr, ov, data) VALUES (@s, @at, 'spike', @name, @ms, @scr, @ov, @data)",
-                                        ("@s", sid), ("@at", sp.Value<long?>("at") ?? at), ("@name", str(sp["th"], 20) + ":" + str(sp["kd"], 20)),
-                                        ("@ms", num(sp["ms"])), ("@scr", str(sp["scr"])), ("@ov", str(sp["ov"])), ("@data", cut(sp.ToString(Formatting.None), 2000)));
+                                        ("@s", sid), ("@at", spAt), ("@name", str(sp["th"], 20) + ":" + str(sp["kd"], 20)),
+                                        ("@ms", spMs), ("@scr", str(sp["scr"])), ("@ov", str(sp["ov"])), ("@data", cut(sp.ToString(Formatting.None), 2000)));
                                     stored++;
+                                    acceptedEvents++;
                                 }
 
-                                if (num(item["spx"]) is double dropped)
+                                if (num(item["spx"]) is double dropped && dropped is >= 0 and <= 1_000_000)
                                 {
-                                    c.Exec("INSERT INTO tm_events (sid, at, kind, name, ms) VALUES (@s, @at, 'spikes-dropped', NULL, @ms)", ("@s", sid), ("@at", at), ("@ms", dropped));
+                                    c.Exec("INSERT INTO tm_events (sid, at, kind, name, ms) VALUES (@s, @at, 'spikes-dropped', NULL, @ms)",
+                                        ("@s", sid), ("@at", at), ("@ms", dropped));
+                                    acceptedEvents++;
                                 }
-
                                 break;
                             }
 
                             case "e":
                             {
+                                string kind = str(item["n"], 40) ?? "event";
+                                double? msVal = num(item["ms"]);
+                                if (msVal is < 0 or > 600_000) msVal = null;
                                 string data = redact(item.ToString(Formatting.None))!;
                                 if (data.Length > max_item_chars) data = data[..max_item_chars];
 
                                 c.Exec("INSERT INTO tm_events (sid, at, kind, name, ms, scr, ov, data) VALUES (@s, @at, @kind, @name, @ms, @scr, @ov, @data)",
-                                    ("@s", sid), ("@at", at), ("@kind", str(item["n"], 40) ?? "event"), ("@name", redact(str(item["name"], 300))),
-                                    ("@ms", num(item["ms"])), ("@scr", str(item["scr"])), ("@ov", str(item["ov"])), ("@data", data));
+                                    ("@s", sid), ("@at", at), ("@kind", kind), ("@name", redact(str(item["name"], 300))),
+                                    ("@ms", msVal), ("@scr", str(item["scr"])), ("@ov", str(item["ov"])), ("@data", data));
                                 stored++;
+                                acceptedEvents++;
                                 break;
                             }
                         }
                     }
                 }
 
-                c.Exec("UPDATE tm_sessions SET last_seen = @n, last_seq = @q, bytes = tm_sessions.bytes + @b, iid = COALESCE(iid, @i) WHERE sid = @s",
-                    ("@s", sid), ("@n", now), ("@q", maxSeq), ("@b", body.Length), ("@i", iid));
+                string inferredRefBucket = TelemetryClassifier.ClassifyRefreshBucket(inferredRefresh);
+                c.Exec("""
+                    UPDATE tm_sessions
+                    SET last_seen = @n, last_seq = @q, bytes = tm_sessions.bytes + @b, iid = NULL,
+                        refresh = COALESCE(refresh, @ref),
+                        refresh_bucket = CASE WHEN refresh_bucket IS NULL OR refresh_bucket = 'unknown' THEN @refb ELSE refresh_bucket END
+                    WHERE sid = @s
+                    """,
+                    ("@s", sid), ("@n", now), ("@q", maxSeq), ("@b", body.Length),
+                    ("@ref", inferredRefresh), ("@refb", inferredRefBucket));
+
+                recordIngestStats(c, now, acceptedBatches: 1, acceptedWindows: acceptedWindows,
+                    invalidWindowsDropped: droppedWindows, acceptedEvents: acceptedEvents, bytesIngested: body.Length);
 
                 tx.Commit();
-                return maxSeq;
+                return new IngestResult(maxSeq, 200);
             }
         }
 
-        private void purge()
+        private void recordInvalidSafe(long now, bool invalidPayload = false, bool flood = false)
         {
+            try
+            {
+                using var c = open();
+                recordIngestStats(c, now, rejectedBatches: 1, invalidPayloads: invalidPayload ? 1 : 0, floodRejections: flood ? 1 : 0);
+            }
+            catch { }
+        }
+
+        public PurgeResult PurgeNow(long? nowMsOverride = null)
+        {
+            long started = nowMsOverride ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             try
             {
                 lock (writeLock)
                 {
                     using var c = open();
-                    long cutoff = DateTimeOffset.UtcNow.AddDays(-retention_days).ToUnixTimeMilliseconds();
-                    long removed = c.Exec("DELETE FROM tm_windows WHERE at < @c", ("@c", cutoff))
-                                   + c.Exec("DELETE FROM tm_events WHERE at < @c", ("@c", cutoff))
-                                   + c.Exec("DELETE FROM tm_sessions WHERE last_seen < @c", ("@c", cutoff));
+                    long rawCutoff = DateTimeOffset.FromUnixTimeMilliseconds(started).AddDays(-options.RetentionDays).ToUnixTimeMilliseconds();
+                    long aggCutoff = DateTimeOffset.FromUnixTimeMilliseconds(started).AddDays(-options.AggregateRetentionDays).ToUnixTimeMilliseconds();
+                    long saltCutoff = DateTimeOffset.FromUnixTimeMilliseconds(started).AddHours(-options.PublicationDelayHours).ToUnixTimeMilliseconds();
+
+                    long removed = c.Exec("DELETE FROM tm_windows WHERE at < @c", ("@c", rawCutoff))
+                                   + c.Exec("DELETE FROM tm_events WHERE at < @c", ("@c", rawCutoff))
+                                   + c.Exec("DELETE FROM tm_sessions WHERE last_seen < @c", ("@c", rawCutoff));
 
                     // disk guard: drop the oldest tenth until the stored payloads fit
                     for (int i = 0; i < 20; i++)
                     {
                         long size = c.Scalar<long>("SELECT (SELECT COALESCE(SUM(octet_length(data)), 0) FROM tm_windows) + (SELECT COALESCE(SUM(octet_length(data)), 0) FROM tm_events)");
-                        if (size < max_db_bytes) break;
+                        if (size < options.MaxDbBytes) break;
 
                         removed += c.Exec("DELETE FROM tm_windows WHERE id IN (SELECT id FROM tm_windows ORDER BY id LIMIT (SELECT COUNT(*) / 10 + 1 FROM tm_windows))")
                                    + c.Exec("DELETE FROM tm_events WHERE id IN (SELECT id FROM tm_events ORDER BY id LIMIT (SELECT COUNT(*) / 10 + 1 FROM tm_events))");
                     }
 
-                    if (removed > 0)
-                        log.LogInformation("telemetry: purged {Rows} rows", removed);
+                    long aggRemoved = c.Exec("DELETE FROM tm_public_windows WHERE window_end < @c", ("@c", aggCutoff));
+                    // Destroy ephemeral salts once their weekly window has closed and passed the publication delay (or already finalized).
+                    long saltsRemoved = c.Exec("DELETE FROM tm_window_salts WHERE finalized_at IS NOT NULL OR closes_at < @c", ("@c", saltCutoff));
+                    c.Exec("DELETE FROM tm_job_runs WHERE started_at < @c", ("@c", aggCutoff));
+                    string statsDayCutoff = DateTimeOffset.FromUnixTimeMilliseconds(aggCutoff).UtcDateTime.ToString("yyyy-MM-dd");
+                    c.Exec("DELETE FROM tm_ingest_stats WHERE day_utc < @d", ("@d", statsDayCutoff));
+
+                    long finished = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    c.Exec("""
+                        INSERT INTO tm_job_runs (job_type, started_at, finished_at, status, rows_processed, rows_deleted, details)
+                        VALUES ('retention_purge', @st, @fn, 'ok', @proc, @del, @det)
+                        """,
+                        ("@st", started), ("@fn", finished), ("@proc", removed + aggRemoved + saltsRemoved),
+                        ("@del", removed + aggRemoved + saltsRemoved),
+                        ("@det", JsonConvert.SerializeObject(new
+                        {
+                            retentionDays = options.RetentionDays,
+                            aggregateRetentionDays = options.AggregateRetentionDays,
+                            rawRowsDeleted = removed,
+                            aggregateWindowsDeleted = aggRemoved,
+                            expiredSaltsDeleted = saltsRemoved,
+                        })));
+
+                    if (removed > 0 || aggRemoved > 0 || saltsRemoved > 0)
+                        log.LogInformation("telemetry: purged {Raw} raw rows, {Agg} aggregate windows, {Salts} ephemeral salts", removed, aggRemoved, saltsRemoved);
+
+                    return new PurgeResult(removed, aggRemoved, saltsRemoved);
                 }
             }
             catch (Exception e)
             {
                 log.LogWarning(e, "telemetry purge failed");
+                try
+                {
+                    using var c = open();
+                    c.Exec("INSERT INTO tm_job_runs (job_type, started_at, finished_at, status, details) VALUES ('retention_purge', @st, @fn, 'error', @det)",
+                        ("@st", started), ("@fn", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()), ("@det", cut(e.Message, 500)));
+                }
+                catch { }
+                return new PurgeResult(0, 0, 0);
             }
         }
 

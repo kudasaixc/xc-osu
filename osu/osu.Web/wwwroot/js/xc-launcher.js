@@ -4,8 +4,11 @@
 // Each option maps to a real mechanism (runtime config, environment variable read by the engine, WebGL context
 // attribute, AudioContext option, or canvas resolution); see buildLaunch().
 
+import { clearRemoteTelemetryOutbox } from './xc-telemetry.js';
+import { StatusController, computePortCompletion } from './xc-status.js';
+
 const KEY = 'xc.launcher.v1';
-const OPTIONS_REV = 3;
+const OPTIONS_REV = 4;
 const cores = navigator.hardwareConcurrency || 4;
 
 const range = (key, sec, min, max, step, def, unit, extra = {}) => ({ key, sec, type: 'range', min, max, step, def, unit, ...extra });
@@ -42,7 +45,7 @@ export const OPTIONS = [
   select('perfPos', 'diag', 'tr', ['tr', 'tl', 'br', 'bl'], { label: (v, t) => t('pos.' + v) }),
   select('perfMs', 'diag', 1000, [500, 1000, 2000, 5000], { num: true, label: (v) => v >= 1000 ? v / 1000 + ' s' : v + ' ms' }),
   toggle('diag', 'diag', false),
-  toggle('telemetry', 'diag', true),
+  toggle('telemetry', 'diag', false),
 
   { key: 'server', sec: 'net', type: 'text', def: '', placeholder: () => location.origin },
 
@@ -80,6 +83,10 @@ export function loadOptions() {
   if ((saved.rev || 1) < 3) {
     if (saved.nursery === 4) { if (saved.iosCompat) saved.nursery = 16; else delete saved.nursery; }
     if (saved.maxUpdateHz === 500 && saved.renderScale === 50) delete saved.maxUpdateHz;
+  }
+  // rev 4: optional performance telemetry is strictly opt-in by default; clear legacy implicit defaults.
+  if ((saved.rev || 1) < 4 && saved.telemetryConsentExplicit !== true) {
+    saved.telemetry = false;
   }
   const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   if (ios && saved.iosDefaultsVersion !== 1) {
@@ -168,44 +175,32 @@ export const isSoftwareRenderer = (gpu) => /Basic Render Driver|SwiftShader|llvm
 export class Launcher {
   constructor(root, t, { options, build, blocked, onLangChange }) {
     this.root = root; this.t = t; this.o = options; this.build = build; this.blocked = blocked; this.onLangChange = onLangChange;
-    this.tab = this.tab || 'play';
+    const qp = new URLSearchParams(location.search).get('tab') || location.hash.replace(/^#/, '');
+    this.tab = this.tab || (['play', 'news', 'status', 'options'].includes(qp) ? qp : 'play');
+    this.statusCtrl = new StatusController(root, this);
     this.render();
+    this.statusCtrl.bind();
     this.loadNews();
     this.loadBuild();
-    this.loadPerformance();
-    this.systemInfo();
+    this.statusCtrl.loadAll();
     root.classList.add('show');
   }
 
-  async loadPerformance() {
-    const host = this.root.querySelector('#ln-performance');
-    const fr = this.t.lang === 'fr', label = (a,b) => fr ? a : b;
-    try {
-      const response = await fetch('./launcher/performance.json', { cache: 'no-store' });
-      if (!response.ok) throw new Error('history unavailable');
-      const history = await response.json();
-      const rows = (history.rows || []).slice().sort((a,b) => (b.last || 0) - (a.last || 0));
-      const builds = [...new Set(rows.map(r => r.build))];
-      const shortGpu = gpu => String(gpu || 'GPU').replace(/^ANGLE \([^,]+,\s*/, '').replace(/\s*\(0x[^)]*\)/g, '').replace(/\s*(Direct3D.*|OpenGL.*|\/PCIe.*)$/, '').replace(/,? or similar.*$/, '').replace(/[, )]+$/, '');
-      const num = n => Number.isFinite(Number(n)) ? Number(n).toLocaleString(fr ? 'fr-FR' : 'en-US', {maximumFractionDigits: 1}) : '-';
-      host.innerHTML = `<p class="muted small">${esc(this.t('history.updated'))} ${esc(new Date(history.updated).toLocaleString(fr ? 'fr-FR' : 'en-US'))}</p>
-        <label class="perf-filter">${label('Version à afficher','Show version')} <select id="perf-version">${builds.map((b,i) => `<option value="${esc(b)}">${i === 0 ? label('Dernière activité · ','Latest activity · ') : ''}${esc(b.split(':')[1] || b)}</option>`).join('')}<option value="all">${label('Toutes les versions','All versions')}</option></select></label>
-        <p class="muted small">${label('FPS ≈ 1 000 / temps moyen d’une image. Le P99 décrit les images les plus lentes : plus il est bas, mieux c’est. Les sessions courtes incluent le chargement et ne suffisent pas à juger le jeu.','FPS ≈ 1,000 / average frame time. P99 describes the slowest frames: lower is better. Short sessions include loading and cannot establish gameplay performance.')}</p><div id="perf-results" class="perf-results"></div>`;
-      const render = () => {
-        const selected = host.querySelector('#perf-version').value;
-        const filtered = rows.filter(r => selected === 'all' || r.build === selected);
-        host.querySelector('#perf-results').innerHTML = filtered.map(row => {
-          const s = row.setup || {}, p = row.p99;
-          const range = p ? (p.upper == null ? '> ' + num(p.lower) : num(p.lower) + '–' + num(p.upper)) + ' ms' : '-';
-          return `<article class="perf-card"><header><h3>${esc(shortGpu(row.gpu))}</h3><span class="tag">${esc(s.browser || '-')}</span></header>
-          <p class="muted small">${esc(s.width)} × ${esc(s.height)} · ${esc(s.refreshHz)} Hz · ${num(row.seconds)} s ${label('observées','observed')} · ${num(row.sessions)} session(s)</p>
-          ${row.seconds < 60 ? `<p class="perf-caution">${label('Échantillon court: résultat indicatif','Short sample: indicative result')}</p>` : ''}
-          <dl class="perf-metrics"><div><dt>${label('FPS moyens estimés','Estimated average FPS')}</dt><dd>${row.meanMs > 0 ? num(1000 / row.meanMs) : '-'}</dd></div><div><dt>${label('Temps par image','Average frame time')}</dt><dd>${num(row.meanMs)} <small>ms</small></dd></div><div><dt>${label('Images lentes · P99','Slow frames · P99')}</dt><dd>${range}</dd></div></dl>
-          <details><summary>${label('Détails de la mesure','Measurement details')}</summary><p>${label('Pire image','Worst frame')}: ${num(row.maxMs)} ms · ${label('Images en retard','Late frames')}: ${num(row.latePercent)} % · ${num(row.frames)} frames</p><p>${label('Échelle','Scale')}: ${esc(s.renderScale)} % · Workers: ${esc(s.workers)} · Update: ${esc(s.maxUpdateHz || 'auto')}</p><p class="muted small">${esc(row.build)}<br>${esc(row.gpu)}</p></details></article>`;
-        }).join('') || `<p>${esc(this.t('history.empty'))}</p>`;
-      };
-      host.querySelector('#perf-version').addEventListener('change', render); render();
-    } catch { host.textContent = this.t('history.empty'); }
+  setTelemetryPreference(enabled) {
+    this.o.telemetry = !!enabled;
+    this.o.telemetryConsentExplicit = !!enabled;
+    this.o.telemetryConsentAt = enabled ? new Date().toISOString() : null;
+    if (!enabled) {
+      clearRemoteTelemetryOutbox();
+      globalThis.xcTelemetryStop?.();
+    }
+    this.changed(false);
+    const optToggle = this.root.querySelector('[data-key="telemetry"]');
+    if (optToggle) optToggle.checked = !!enabled;
+    const privToggle = this.root.querySelector('#opt-privacy-telemetry');
+    if (privToggle) privToggle.checked = !!enabled;
+    this.statusCtrl?.renderPrivacy();
+    this.renderOptionsPrivacySummary?.();
   }
 
 
@@ -252,22 +247,13 @@ export class Launcher {
         </section>
 
         <section class="pane" id="pane-status" role="tabpanel" aria-labelledby="tab-status">
-          <header class="pane-head"><h1 class="title">${t('nav.status')}</h1></header>
-          <div class="st-top">
-            <section><h2>${t('port.title')}</h2><div id="ln-gauge" class="meter"></div></section>
-            <section><h2>${t('issues.title')} <span id="ln-asof" class="muted"></span></h2><ul id="ln-issues" class="issues"></ul></section>
-          </div>
-          <div class="sect-2 sect">
-            <section><h2>${t('build.title')}</h2><div id="ln-build" class="build"><p class="muted">${t('news.loading')}</p></div></section>
-            <section><h2>${t('sys.title')}</h2><dl id="ln-sys" class="sys"></dl></section>
-          </div>
-          <section class="sect"><h2>${t('port.detail')}</h2><p class="legend"><span class="st-done"><span class="dot"></span>${t('port.done')}</span><span class="st-partial"><span class="dot"></span>${t('port.partial')}</span><span class="st-todo"><span class="dot"></span>${t('port.todo')}</span></p><table class="port" id="ln-port"></table></section>
-          <section class="sect"><h2>${t('history.title')}</h2><p class="muted">${t('history.help')}</p><div id="ln-performance">${t('news.loading')}</div></section>
+          ${this.statusCtrl.skeletonHtml()}
         </section>
 
         <section class="pane" id="pane-options" role="tabpanel" aria-labelledby="tab-options">
           <header class="pane-head"><h1 class="title">${t('nav.options')}</h1></header>
           <section class="presets sect"><h2>${t('presets')}</h2><div id="ln-presets" class="chips" role="group"></div></section>
+          <section class="sect st-card st-opt-privacy" id="ln-privacy-opt"></section>
           <div id="ln-opts" class="opt-grid"></div>
           <details class="adv" id="ln-data"><summary>${t('opt.data')}</summary>
             <div class="data-row">
@@ -305,7 +291,7 @@ export class Launcher {
       this.show(tabs[(i + (fwd ? 1 : 3)) % 4], true); e.preventDefault();
     };
     this.root.querySelector('#ln-play').onclick = () => this.launch();
-    this.root.querySelector('#ln-reset').onclick = () => { const keep = { lang: this.o.lang }; this.o = { ...defaults(), ...keep }; this.changed(true); };
+    this.root.querySelector('#ln-reset').onclick = () => { const keep = { lang: this.o.lang }; this.o = { ...defaults(), ...keep }; clearRemoteTelemetryOutbox(); this.changed(true); this.statusCtrl?.renderPrivacy(); };
     this.root.querySelector('#ln-wipe').onclick = () => this.wipeStorage();
     this.root.querySelector('#ln-export').onclick = () => this.exportData();
     this.root.querySelector('#ln-import').onclick = () => this.root.querySelector('#ln-import-file').click();
@@ -533,12 +519,14 @@ export class Launcher {
       const ev = x.type === 'range' || x.type === 'text' ? 'input' : 'change';
       el.addEventListener(ev, () => {
         const v = x.type === 'toggle' ? el.checked : x.type === 'range' || x.num ? +el.value : el.value;
+        if (x.key === 'telemetry') { this.setTelemetryPreference(v); return; }
         o[x.key] = v;
         if (x.type === 'range') host.querySelector(`[data-out="${x.key}"]`).textContent = this.rangeText(x, v);
         if (x.key === 'lang') { saveOptions(o); this.onLangChange?.(v); return; }
         this.changed(false);
       });
     }
+    this.renderOptionsPrivacySummary();
     const local = document.createElement('button');
     local.type = 'button'; local.className = 'btn'; local.id = 'ln-local-telemetry';
     local.textContent = t('tm.local');
@@ -551,6 +539,28 @@ export class Launcher {
     host.querySelector('[data-sec="diag"]').append(local);
     this.renderPresets();
     this.root.querySelector('#ln-cmd').textContent = commandLine(o);
+  }
+
+  renderOptionsPrivacySummary() {
+    const box = this.root.querySelector('#ln-privacy-opt');
+    if (!box) return;
+    const fr = this.t.lang === 'fr';
+    const L = (a, b) => fr ? a : b;
+    const on = !!this.o.telemetry;
+    box.innerHTML = `
+      <div class="st-priv-top">
+        <div>
+          <h2>${esc(L('Confidentialité & télémétrie', 'Telemetry privacy'))}</h2>
+          <p class="muted small">${esc(L('La télémétrie de performance facultative est désactivée par défaut. Si tu l’actives, le jeu envoie des histogrammes de temps d’image, durées de démarrage, métadonnées GPU/navigateur et erreurs moteur nettoyées (sans compte, sans IP, sans identifiant persistant). Les données brutes sont supprimées au bout de 30 jours et seules des statistiques agrégées différées sous seuils stricts (≥ 10 contributeurs, ≥ 30 sessions, délai 24 h) peuvent être publiées.', 'Optional performance telemetry is disabled by default. If you opt in, the game sends frame-time histograms, startup timings, GPU/browser technical metadata and scrubbed engine errors (no account, no IP, no persistent device ID). Raw data is deleted after 30 days and only delayed, threshold-protected aggregates (>= 10 contributors, >= 30 sessions, 24h delay) can contribute to public statistics.'))}</p>
+          <p class="muted small">${esc(L('Les diagnostics locaux restent toujours sur ton appareil. Désactiver la télémétrie n’affecte jamais le jeu, ton compte, les classements, le multijoueur, les beatmaps ni les diagnostics locaux.', 'Local diagnostics always stay on your device. Disabling optional telemetry never disables gameplay, accounts, rankings, multiplayer, beatmap downloads or local diagnostics.'))} <a href="https://osu.xcsoftworks.com/web/wiki/Privacy" target="_blank" rel="noopener">${esc(L('Politique de confidentialité', 'Privacy policy'))}</a></p>
+        </div>
+        <label class="st-priv-switch">
+          <input type="checkbox" role="switch" id="opt-privacy-telemetry"${on ? ' checked' : ''}>
+          <i class="sw" aria-hidden="true"></i>
+          <span>${esc(on ? L('Activée', 'Enabled') : L('Désactivée', 'Disabled'))}</span>
+        </label>
+      </div>`;
+    box.querySelector('#opt-privacy-telemetry').onchange = (e) => this.setTelemetryPreference(e.target.checked);
   }
 
   rangeText(x, v) {
@@ -658,60 +668,33 @@ export class Launcher {
     this.root.querySelector('#ln-latest').innerHTML = posts.length ? posts.slice(0, 2).map(post).join('<hr class="news-divider">') + `<button type="button" class="link" data-goto="news">${t('play.allnews', posts.length)}</button>` : '';
     this.root.querySelector('#ln-latest [data-goto]')?.addEventListener('click', () => this.show('news'));
 
-    // completion: done = 1, in progress = 0.5, weighted
-    const items = data.progress || [];
-    const W = items.reduce((a, i) => a + (i.weight || 1), 0) || 1;
-    const got = items.reduce((a, i) => a + (i.weight || 1) * (i.status === 'done' ? 1 : i.status === 'partial' ? 0.5 : 0), 0);
-    const pct = Math.round(100 * got / W);
-    const done = items.filter((i) => i.status === 'done').length;
-    this.port = { pct, done, total: items.length };
-    this.root.querySelector('#ln-gauge').innerHTML = `
-      <div class="meter-top"><b>${pct} %</b><span class="muted">${t('port.ndone', done, items.length)}</span></div>
-      <div class="meter-bar" role="img" aria-label="${t('port.title')}: ${pct}%"><i style="width:${pct}%"></i></div>
-      <p class="muted small">${t('port.how')}</p>`;
-    this.root.querySelector('#ln-port').innerHTML = `<tbody>${items.map((i) => `
-      <tr class="st-${esc(i.status)}"><td><span class="dot" aria-hidden="true"></span></td>
-        <td>${esc(tr(i.name, lang))}${i.note ? `<div class="muted small">${esc(tr(i.note, lang))}</div>` : ''}</td>
-        <td class="ps">${t('port.' + i.status)}</td></tr>`).join('')}</tbody>`;
-
-    if (data.updated) this.root.querySelector('#ln-asof').textContent = t('issues.asof', new Date(data.updated + 'T12:00:00').toLocaleDateString(lang, { day: 'numeric', month: 'long' }));
+    // completion & status sections driven by a single source of truth (StatusController)
+    const comp = computePortCompletion(data.progress || []);
+    this.port = { pct: comp.pct, done: comp.counts.done, total: comp.total };
+    this.statusCtrl.setNews(data);
     const issues = data.issues || [];
-    this.root.querySelector('#ln-issues').innerHTML = issues.map((i) => `
-      <li class="sev-${esc(i.severity)}"><span class="dot" aria-hidden="true"></span>
-        <div><div class="iss-title"><strong>${esc(tr(i.title, lang))}</strong><span class="sev">${t('sev.' + i.severity)}</span></div>${tr(i.body, lang) ? `<p>${esc(tr(i.body, lang))}</p>` : ''}</div></li>`).join('');
-    this.root.querySelector('#ln-issues-mini').innerHTML = issues.map((i) => `
+    this.root.querySelector('#ln-issues-mini').innerHTML = issues.slice(0, 5).map((i) => `
       <li class="sev-${esc(i.severity)}"><span class="dot" aria-hidden="true"></span><span>${esc(tr(i.title, lang))}</span><span class="sev">${t('sev.' + i.severity)}</span></li>`).join('');
     this.renderSpec();
   }
 
   // ----------------------------------------------------------------- upstream version + how much upstream code is kept
   async loadBuild() {
-    const t = this.t, lang = t.lang, box = this.root.querySelector('#ln-build');
+    const t = this.t, lang = t.lang;
     let b;
     try {
       const r = await fetch(new URL('../launcher/build.json?t=' + Date.now(), import.meta.url), { cache: 'no-store' });
       if (!r.ok) throw new Error(r.status);
       b = await r.json();
-    } catch { box.innerHTML = `<p class="muted">${t('build.none')}</p>`; return; }
-    if (!b.upstreamLines || !b.trees?.length) { box.textContent = t('build.none'); return; }
+    } catch { this.statusCtrl.setBuild(null); return; }
+    if (!b.upstreamLines || !b.trees?.length) { this.statusCtrl.setBuild(null); return; }
     this.b = b;
-    const nf = (n) => n.toLocaleString(lang);
-    const pct = (x) => x.toLocaleString(lang, { maximumFractionDigits: 2 });
     const lz = b.lazer || {};
     const sub = this.root.querySelector('#ln-play-sub');
     if (sub) sub.textContent = t('launch.sub', this.build);
     this.root.querySelector('#ln-ver').textContent = 'osu!lazer ' + (lz.release || '');
     if (lz.ahead) this.root.querySelector('#ln-ahead').textContent = t('build.ahead', lz.ahead);
-    box.innerHTML = `
-      <p class="muted small">${esc(lang === 'fr' ? 'Mesure des sources locales, actualisée le ' : 'Local source measurement, updated ')}${esc(new Date(b.generated).toLocaleString(lang))}</p>
-      <div class="kept"><b>${pct(b.keptPct)} %</b><span>${t('build.kept', nf(b.upstreamLines))}</span></div>
-      <table class="trees"><thead><tr><th>${t('build.tree')}</th><th>${t('build.keptcol')}</th><th class="num">${t('build.changed')}</th></tr></thead><tbody>${(b.trees || []).map((tr) => {
-        const kept = tr.upstream ? 100 * (tr.upstream - tr.changed) / tr.upstream : 100;
-        return `<tr title="${esc(t('build.treeTip', nf(tr.touched), nf(tr.created), nf(tr.changed), nf(tr.added)))}">
-          <td>${esc(tr.name)}</td><td><span class="tbar"><i style="width:${kept.toFixed(3)}%"></i></span><span class="tv">${pct(kept)} %</span></td>
-          <td class="num muted">${t('build.treeNums', nf(tr.changed), nf(tr.upstream))}</td></tr>`;
-      }).join('')}</tbody></table>
-      <p class="muted small">${t('build.port', nf(b.portLines), pct(100 - b.upstreamShareOfBuild), nf(b.portInUpstreamTrees), nf(b.portStandalone))}</p>`;
+    this.statusCtrl.setBuild(b);
     this.renderSpec();
   }
 
@@ -781,43 +764,7 @@ export class Launcher {
     box.querySelector('[data-act=no]').onclick = () => { box.hidden = true; try { localStorage.setItem('xc.perfhint.v1', 'off'); } catch { } };
   }
 
-  // ----------------------------------------------------------------- machine info (all read from the browser)
-  async systemInfo() {
-    const t = this.t, rows = [];
-    let gpu = '-';
-    try {
-      const c = document.createElement('canvas');
-      const gl = c.getContext('webgl2');
-      if (gl) {
-        const ext = gl.getExtension('WEBGL_debug_renderer_info');
-        gpu = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
-        gl.getExtension('WEBGL_lose_context')?.loseContext();
-        // "ANGLE (NVIDIA, NVIDIA GeForce RTX 3070 (0x00002484) Direct3D11 vs_5_0 ps_5_0, D3D11)" -> "NVIDIA GeForce RTX 3070"
-        const parts = String(gpu).replace(/^ANGLE \((.*)\)$/, '$1').split(', ');
-        this.gpu = (parts[1] || parts[0]).replace(/\s*\(0x[0-9a-f]+\).*$/i, '').replace(/\s+(Direct3D|OpenGL|Metal)\b.*$/, '').trim();
-      } else gpu = 'WebGL2 ✕';
-    } catch { }
-    this.renderGpuWarning(gpu);
-    this.renderPerfHint(gpu);
-    const brands = navigator.userAgentData?.brands?.filter((b) => !/Not.?A.?Brand/i.test(b.brand)).map((b) => `${b.brand} ${b.version}`).join(', ');
-    const ff = /Firefox\/(\d+)/.exec(navigator.userAgent), sf = !brands && !ff && /Version\/([\d.]+).*Safari/.exec(navigator.userAgent);
-    rows.push([t('sys.cpu'), String(cores)]);
-    if (navigator.deviceMemory) rows.push([t('sys.ram'), t('sys.atleast', navigator.deviceMemory)]);
-    rows.push([t('sys.gpu'), gpu]);
-    rows.push([t('sys.browser'), brands || (ff ? 'Firefox ' + ff[1] : sf ? 'Safari ' + sf[1] : navigator.userAgent.split(' ').pop())]);
-    rows.push([t('sys.isolation'), crossOriginIsolated ? t('sys.ok') : t('sys.no')]);
-    try {
-      const est = await navigator.storage?.estimate?.();
-      const persisted = await navigator.storage?.persisted?.();
-      if (est) rows.push([t('sys.storage'), `${fmtBytes(est.usage || 0)} / ${fmtBytes(est.quota || 0)}, ${persisted ? t('sys.persist') : t('sys.besteffort')}`]);
-    } catch { }
-    let last = null;
-    try { last = JSON.parse(localStorage.getItem('xc.lastBoot') || 'null'); } catch { }
-    rows.push([t('sys.lastboot'), last ? `${(last.ms / 1000).toFixed(1)} s, ${new Date(last.at).toLocaleString(t.lang, { dateStyle: 'short', timeStyle: 'short' })}` : t('sys.never')]);
-    const dl = this.root.querySelector('#ln-sys');
-    if (dl) dl.innerHTML = rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('');
-    this.renderSpec();
-  }
+  // Local diagnostics are handled by StatusController -> xc-diagnostics.js (Layer B, local only).
 }
 
 // Unsupported fullscreen APIs and synchronous browser errors must never block the start gate.

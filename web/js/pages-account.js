@@ -263,9 +263,11 @@ export async function settings({ go, refreshShell, hash }) {
         <ul class="list" id="session-list"><li class="muted">${t('Loading…', 'Chargement…')}</li></ul>
         <div><button type="button" class="btn ghost" id="revoke-others">${t('Sign out everywhere else', 'Déconnecter partout ailleurs')}</button> <button type="button" class="btn ghost" id="logout">${t('Sign out of this site', 'Se déconnecter de ce site')}</button> <span class="msg" id="session-msg" role="status"></span></div></section>
 
-      <section class="panel" id="telemetry"><h2>${t('Diagnostics', 'Diagnostics')}</h2>
-        <p class="muted">${t('The game can send performance measurements (frame times, loading times, errors, graphics card model) to help fix stutters. They are not linked to your account and are deleted after 45 days. Same switch as in the launcher options.', 'Le jeu peut envoyer des mesures de performance (temps d’image, temps de chargement, erreurs, modèle de carte graphique) pour corriger les saccades. Elles ne sont pas liées à ton compte et sont supprimées après 45 jours. Même réglage que dans les options du launcher.')}</p>
-        <label class="check"><input type="checkbox" id="telemetry-on"> ${t('Send performance reports from this browser', 'Envoyer les rapports de performance depuis ce navigateur')}</label></section>
+      <section class="panel" id="telemetry"><h2>${t('Telemetry & privacy', 'Télémétrie et confidentialité')}</h2>
+        <p class="muted">${t('Optional performance telemetry is disabled by default. Turning it on sends frame-time histograms, startup timings, technical graphics/browser metadata, and scrubbed engine errors to help diagnose stutters and crashes. It is never linked to your account, never includes your IP address, and raw records are automatically deleted after 30 days. Only delayed, threshold-protected aggregate statistics (minimum 10 distinct contributors and 30 qualifying sessions) can ever contribute to public community performance summaries.', 'La télémétrie de performance facultative est désactivée par défaut. L’activer envoie des histogrammes de temps d’image, temps de démarrage, métadonnées techniques (GPU/navigateur) et erreurs moteur nettoyées pour diagnostiquer les saccades et plantages. Elle n’est jamais liée à ton compte, n’enregistre pas ton adresse IP, et les enregistrements bruts sont automatiquement supprimés au bout de 30 jours. Seules des statistiques agrégées, différées et protégées par seuils (minimum 10 contributeurs distincts et 30 sessions qualifiantes) peuvent contribuer aux résumés communautaires publics.')}</p>
+        <p class="muted small">${t('Local diagnostics on the launcher Status page stay on your device regardless of this setting. Disabling optional telemetry never affects gameplay, accounts, rankings, multiplayer, beatmap downloads, or local diagnostics.', 'Les diagnostics locaux de la page État du launcher restent sur ton appareil quel que soit ce réglage. Désactiver la télémétrie facultative n’affecte jamais le gameplay, les comptes, les classements, le multijoueur, les téléchargements de beatmaps ni les diagnostics locaux.')} <a href="${L('/wiki/Privacy')}">${t('Privacy policy', 'Politique de confidentialité')}</a></p>
+        <label class="check"><input type="checkbox" id="telemetry-on"> ${t('Opt in to send optional performance telemetry from this browser', 'Accepter d’envoyer la télémétrie de performance facultative depuis ce navigateur')}</label>
+        <p class="muted small" id="telemetry-status" role="status"></p></section>
 
       <section class="panel" id="data"><h2>${t('Your data', 'Tes données')}</h2>
         <p class="muted">${t('Download everything xc-osu! keeps about your account (profile, scores, comments, messages…) as a JSON file.', 'Télécharge tout ce que xc-osu! garde sur ton compte (profil, scores, commentaires, messages…) dans un fichier JSON.')} <a href="${L('/wiki/Privacy')}">${t('Privacy', 'Confidentialité')}</a></p>
@@ -326,11 +328,34 @@ export async function settings({ go, refreshShell, hash }) {
       loadSessions().catch((e) => { sessionList.innerHTML = `<li class="bad">${esc(e.message)}</li>`; });
 
       // ---- telemetry (read by the game page of this same site: js/xc-telemetry.js)
-      // the same switch as the launcher's "diagnostics" option (stored by the launcher in xc.launcher.v1).
+      // Strict opt-in by default (rev >= 4): never active unless explicitly enabled.
       const tm = view.querySelector('#telemetry-on');
+      const tmStatus = view.querySelector('#telemetry-status');
       const launcher = () => { try { return JSON.parse(localStorage.getItem('xc.launcher.v1') || '{}') || {}; } catch { return {}; } };
-      tm.checked = launcher().telemetry !== false;
-      tm.addEventListener('change', () => { try { const o = launcher(); o.telemetry = tm.checked; localStorage.setItem('xc.launcher.v1', JSON.stringify(o)); } catch { } });
+      const isOptedIn = (o) => o.telemetry === true && ((o.rev || 1) >= 4 || o.telemetryConsentExplicit === true);
+      const showTmState = (on) => {
+        tmStatus.textContent = on
+          ? t('Status: Enabled (explicit opt-in). You can withdraw consent at any time.', 'État : Activée (accord explicite). Tu peux retirer ton accord à tout moment.')
+          : t('Status: Disabled (default). No optional performance telemetry is transmitted from this browser.', 'État : Désactivée (par défaut). Aucune télémétrie de performance facultative n’est transmise depuis ce navigateur.');
+      };
+      tm.checked = isOptedIn(launcher());
+      showTmState(tm.checked);
+      tm.addEventListener('change', () => {
+        try {
+          const o = launcher();
+          o.telemetry = tm.checked;
+          o.telemetryConsentExplicit = tm.checked;
+          o.telemetryConsentAt = tm.checked ? new Date().toISOString() : null;
+          o.rev = Math.max(o.rev || 1, 4);
+          localStorage.setItem('xc.launcher.v1', JSON.stringify(o));
+          if (!tm.checked) {
+            for (const k of Object.keys(localStorage)) {
+              if (k.startsWith('xc.tm.v1.') || k.startsWith('xc.tm.live.v1.') || k === 'xc.tm.iid') localStorage.removeItem(k);
+            }
+          }
+          showTmState(tm.checked);
+        } catch { }
+      });
 
       // ---- images
       const imgMsg = view.querySelector('#img-msg');

@@ -1,0 +1,243 @@
+{
+  "schemaVersion": 1,
+  "source": "official_developer_benchmark",
+  "notice": {
+    "en": "Developer-published benchmarks conducted by xc softworks on known test machines. These are controlled reference measurements, completely separate from community user telemetry.",
+    "fr": "Benchmarks officiels publiés par xc softworks sur des machines de test connues. Ce sont des mesures de référence contrôlées, totalement séparées de la télémétrie communautaire."
+  },
+  "updated": "2026-12-05",
+  "metricDefinitions": {
+    "engineUpdateHz": {
+      "en": "How often osu!lazer's game logic & input thread ticks per second. Higher update frequency reduces input timing quantization but is NOT displayed FPS.",
+      "fr": "Fréquence par seconde du thread de logique de jeu et d’entrées d’osu!lazer. Une cadence plus élevée réduit la quantification des entrées, mais ce n’est PAS les FPS affichés."
+    },
+    "renderSubmissionHz": {
+      "en": "Frequency of WebGL2 draw worker animation frames submitted to the browser compositor (bounded by requestAnimationFrame / display refresh cadence).",
+      "fr": "Fréquence des trames WebGL2 soumises au compositeur du navigateur par le worker de rendu (bornée par requestAnimationFrame et la fréquence d’écran)."
+    },
+    "presentedFps": {
+      "en": "Rate of distinct rendered frames presented to the canvas (excluding repeated/unchanged frames when the update thread had no new state).",
+      "fr": "Cadence des images distinctes réellement présentées sur le canvas (hors images répétées quand le thread update n’avait pas de nouvel état)."
+    },
+    "displayRefreshHz": {
+      "en": "Display vertical refresh cadence estimated from the median browser requestAnimationFrame interval.",
+      "fr": "Fréquence de rafraîchissement verticale de l’écran estimée via la médiane de l’intervalle requestAnimationFrame."
+    },
+    "frameTimePercentiles": {
+      "en": "Histogram-bucket ranges (P50 median, P95, P99) computed by merging exact per-window 26-bucket frame-interval histograms — never by averaging per-session percentiles.",
+      "fr": "Plages d’histogramme (médiane P50, P95, P99) calculées en fusionnant les histogrammes exacts à 26 classes par fenêtre — jamais en moyennant des percentiles de sessions."
+    }
+  },
+  "methodology": {
+    "en": "Each benchmark runs the live WebAssembly AOT build in a visible, focused browser window using standard osu!lazer settings (100% render scale, 12 WebAssembly workers, default adaptive pacing). Measurements strictly separate active gameplay windows (play=1, >=30s sustained play, hidden/suspended/transition windows excluded), menu/song-select navigation, and browser startup (download/cache load to first rendered frame). Short loading screens are never reported as gameplay.",
+    "fr": "Chaque benchmark exécute le build WebAssembly AOT en ligne dans une fenêtre visible et active avec les réglages osu!lazer standard (échelle 100 %, 12 workers WebAssembly, cadencement adaptatif par défaut). Les mesures séparent strictement le gameplay actif (play=1, >=30 s soutenues, fenêtres masquées/suspendues/transitions exclues), les menus et le démarrage navigateur. Un écran de chargement court n’est jamais présenté comme du gameplay."
+  },
+  "benchmarks": [
+    {
+      "id": "desktop-rtx3060ti-360hz",
+      "label": {
+        "en": "Desktop Dedicated GPU · 1440p 360 Hz",
+        "fr": "PC fixe GPU dédié · 1440p 360 Hz"
+      },
+      "date": "2026-12-05",
+      "build": "pacing1:66ccd6ea73 (startup verified on pacing1:026c0bbf72)",
+      "environment": {
+        "gpu": "NVIDIA GeForce RTX 3060 Ti (WebGL2 ANGLE D3D11)",
+        "cpu": "12 logical threads · 32 GB RAM",
+        "os": "Windows 10/11 x64",
+        "browser": "Microsoft Edge (Chromium, WebGL2)",
+        "resolution": "2560 × 1440 (DPR 1.0)",
+        "refreshHz": 360,
+        "settings": "Frame sync: game (auto up to 360 Hz in gameplay) · Render scale: 100% · Workers: 12 · Audio: 500/1000 Hz"
+      },
+      "startup": {
+        "warmCacheSecondsRange": [4.3, 5.6],
+        "firstMigrationSecondsRange": [21.2, 23.9],
+        "note": {
+          "en": "Warm cache with OPFS active (build 026c0bbf72): 4.3–5.6 s; initial OPFS migration boot (build 66ccd6ea73): 21.2–23.9 s.",
+          "fr": "Cache chaud avec OPFS actif (build 026c0bbf72) : 4,3–5,6 s ; premier boot avec migration OPFS (build 66ccd6ea73) : 21,2–23,9 s."
+        }
+      },
+      "gameplay": {
+        "durationSeconds": 532.6,
+        "windows": 53,
+        "renderSubmissionHz": 358.5,
+        "presentedFps": 280.4,
+        "engineUpdateHz": 349.9,
+        "meanFrameTimeMs": 2.79,
+        "p50MsRange": [2, 3],
+        "p95MsRange": [2, 3],
+        "p99MsRange": [2, 3],
+        "updateWorkP99MsRange": [3, 4],
+        "lateFramePercent": 0.29
+      },
+      "menus": {
+        "durationSeconds": 180.9,
+        "windows": 18,
+        "renderSubmissionHz": 342.4,
+        "presentedFps": 152.5,
+        "engineUpdateHz": 205.9,
+        "meanFrameTimeMs": 2.92,
+        "p50MsRange": [2, 3],
+        "p95MsRange": [2, 3],
+        "p99MsRange": [5, 6],
+        "updateWorkP99MsRange": [20, 25],
+        "lateFramePercent": 2.96
+      }
+    },
+    {
+      "id": "laptop-rtx4050-144hz",
+      "label": {
+        "en": "Laptop Dedicated GPU · 1200p 144 Hz",
+        "fr": "Portable GPU dédié · 1200p 144 Hz"
+      },
+      "date": "2026-12-03",
+      "build": "pacing1:bad3471c51",
+      "environment": {
+        "gpu": "NVIDIA GeForce RTX 4050 Laptop GPU (WebGL2 ANGLE D3D11)",
+        "cpu": "16 logical threads · 32 GB RAM",
+        "os": "Windows 10/11 x64",
+        "browser": "Microsoft Edge (Chromium, WebGL2)",
+        "resolution": "1920 × 1200 physical (1536 × 960 CSS, DPR 1.25)",
+        "refreshHz": 144,
+        "settings": "Frame sync: game · Render scale: 100% · Workers: 12 · Audio: 500/1000 Hz"
+      },
+      "startup": {
+        "warmCacheSecondsRange": [3.1, 3.6],
+        "coldLoadSecondsRange": [7.2, 7.7],
+        "note": {
+          "en": "Warm cache boot: 3.1–3.6 s; heavier initial load: 7.2–7.7 s.",
+          "fr": "Démarrage cache chaud : 3,1–3,6 s ; chargement initial plus lourd : 7,2–7,7 s."
+        }
+      },
+      "gameplay": {
+        "durationSeconds": 130.3,
+        "windows": 13,
+        "renderSubmissionHz": 143.1,
+        "presentedFps": 142.0,
+        "engineUpdateHz": 231.7,
+        "meanFrameTimeMs": 6.99,
+        "p50MsRange": [6, 7],
+        "p95MsRange": [7, 8],
+        "p99MsRange": [7, 8],
+        "updateWorkP99MsRange": [4, 5],
+        "lateFramePercent": 0.13
+      },
+      "menus": {
+        "durationSeconds": 261.0,
+        "windows": 26,
+        "renderSubmissionHz": 140.6,
+        "presentedFps": 127.5,
+        "engineUpdateHz": 203.3,
+        "meanFrameTimeMs": 7.11,
+        "p50MsRange": [6, 7],
+        "p95MsRange": [7, 8],
+        "p99MsRange": [8, 9],
+        "updateWorkP99MsRange": [17, 20],
+        "lateFramePercent": 0.84
+      }
+    },
+    {
+      "id": "desktop-intel-uhd-60hz",
+      "label": {
+        "en": "Integrated Graphics (Intel UHD) · 1080p 60 Hz",
+        "fr": "GPU intégré (Intel UHD) · 1080p 60 Hz"
+      },
+      "date": "2026-11-18",
+      "build": "pacing1:f4b0e52bae",
+      "environment": {
+        "gpu": "Intel(R) UHD Graphics (WebGL2 ANGLE D3D11)",
+        "cpu": "12 logical threads · 16 GB RAM",
+        "os": "Windows 10/11 x64",
+        "browser": "Microsoft Edge (Chromium, WebGL2)",
+        "resolution": "1920 × 1080 (DPR 1.0)",
+        "refreshHz": 60,
+        "settings": "Frame sync: Unlimited · Render scale: 100% · Workers: 12"
+      },
+      "startup": {
+        "warmCacheSecondsRange": [4.4, 9.9],
+        "note": {
+          "en": "Observed startup range across 5 runs: 4.4–13.6 s (median 9.2 s).",
+          "fr": "Plage de démarrage observée sur 5 essais : 4,4–13,6 s (médiane 9,2 s)."
+        }
+      },
+      "gameplay": {
+        "durationSeconds": 40.3,
+        "windows": 4,
+        "renderSubmissionHz": 56.2,
+        "presentedFps": 51.5,
+        "engineUpdateHz": 141.0,
+        "meanFrameTimeMs": 17.86,
+        "p50MsRange": [14, 17],
+        "p95MsRange": [33, 50],
+        "p99MsRange": [33, 50],
+        "updateWorkP99MsRange": [33, 50],
+        "lateFramePercent": 5.03
+      },
+      "menus": {
+        "durationSeconds": 553.3,
+        "windows": 55,
+        "renderSubmissionHz": 57.7,
+        "presentedFps": 53.9,
+        "engineUpdateHz": 222.3,
+        "meanFrameTimeMs": 17.30,
+        "p50MsRange": [14, 17],
+        "p95MsRange": [14, 17],
+        "p99MsRange": [33, 50],
+        "updateWorkP99MsRange": [14, 17],
+        "lateFramePercent": 3.22
+      }
+    },
+    {
+      "id": "macos-apple-silicon-60hz-safari",
+      "label": {
+        "en": "Apple Silicon · Retina 60 Hz (Safari)",
+        "fr": "Apple Silicon · Retina 60 Hz (Safari)"
+      },
+      "date": "2026-12-03",
+      "build": "pacing1:bad3471c51",
+      "environment": {
+        "gpu": "Apple GPU (WebKit WebGL2 / Metal)",
+        "cpu": "8 logical threads",
+        "os": "macOS",
+        "browser": "Safari (WebKit, WebGL2)",
+        "resolution": "2940 × 1912 physical (1470 × 956 CSS, DPR 2.0)",
+        "refreshHz": 60,
+        "settings": "Frame sync: game · Render scale: 100% · Workers: 12"
+      },
+      "startup": {
+        "warmCacheSecondsRange": [14.6, 14.6],
+        "note": {
+          "en": "Single observed Safari/macOS startup: 14.6 s (WebKit still under validation).",
+          "fr": "Démarrage Safari/macOS observé : 14,6 s (WebKit encore en cours de validation)."
+        }
+      },
+      "gameplay": {
+        "durationSeconds": 30.1,
+        "windows": 3,
+        "renderSubmissionHz": 52.9,
+        "presentedFps": 52.7,
+        "engineUpdateHz": 119.5,
+        "meanFrameTimeMs": 18.88,
+        "p50MsRange": [17, 20],
+        "p95MsRange": [20, 25],
+        "p99MsRange": [33, 50],
+        "updateWorkP99MsRange": [9, 10],
+        "lateFramePercent": 3.83
+      },
+      "menus": {
+        "durationSeconds": 311.0,
+        "windows": 31,
+        "renderSubmissionHz": 50.6,
+        "presentedFps": 50.5,
+        "engineUpdateHz": 119.9,
+        "meanFrameTimeMs": 19.19,
+        "p50MsRange": [17, 20],
+        "p95MsRange": [20, 25],
+        "p99MsRange": [25, 33],
+        "updateWorkP99MsRange": [3, 4],
+        "lateFramePercent": 1.56
+      }
+    }
+  ]
+}

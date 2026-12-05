@@ -34,6 +34,7 @@ namespace XcOsu.Server.Api
             Teams.Map(app);
             AccountSecurity.Map(app);
             Admin.Map(app);
+            StatusTelemetry.Map(app);
             ImageProxy.Map(app);
         }
 

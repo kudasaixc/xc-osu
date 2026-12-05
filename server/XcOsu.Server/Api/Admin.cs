@@ -12,21 +12,29 @@ namespace XcOsu.Server.Api;
 /// </summary>
 public static class Admin
 {
-    private static int? staff(HttpContext ctx, Db db)
+    internal static int? Staff(HttpContext ctx, Db db)
     {
         if (ctx.User.UserId() is not int u || !ctx.User.SessionVerified()) return null;
         using var c = db.Open();
         return c.Scalar<long>("SELECT COUNT(*) FROM users WHERE id = @u AND is_admin = 1 AND restricted = 0 AND totp_enabled = 1", ("@u", u)) == 1 ? u : null;
     }
 
-    private static IResult denied(HttpContext ctx, Db db) =>
+    internal static IResult Denied(HttpContext ctx, Db db) =>
         ctx.User.UserId() is int u && new Func<bool>(() => { using var c = db.Open(); return c.Scalar<long>("SELECT is_admin FROM users WHERE id = @u", ("@u", u)) == 1; })()
             ? Json.Error("Turn on two-factor authentication in your account settings to use the moderation tools.", 403)
             : Json.Error("Not found", 404);
 
+    private static int? staff(HttpContext ctx, Db db) => Staff(ctx, db);
+    private static IResult denied(HttpContext ctx, Db db) => Denied(ctx, db);
+
     public static void Map(WebApplication app)
     {
-        var admin = app.MapGroup("/api/xc/admin");
+        var admin = app.MapGroup("/api/xc/admin").AddEndpointFilter(async (efiCtx, next) =>
+        {
+            efiCtx.HttpContext.Response.Headers.CacheControl = "no-store";
+            efiCtx.HttpContext.Response.Headers.Pragma = "no-cache";
+            return await next(efiCtx);
+        });
 
         admin.MapGet("/reports", (HttpContext ctx, Db db, Accounts accounts, Users users, string? status) =>
         {

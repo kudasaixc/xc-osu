@@ -3,6 +3,32 @@
  "posts": [
   {
    "date": "2026-12-05",
+   "tag": "privacy",
+   "title": {
+    "fr": "Refonte de la page État et télémétrie respectueuse de la vie privée",
+    "en": "Status page overhaul and privacy-preserving telemetry"
+   },
+   "body": {
+    "fr": "La page État sépare désormais strictement l’avancement public du projet, les benchmarks officiels, la télémétrie communautaire agrégée sous seuils stricts et les diagnostics locaux de ton appareil. La télémétrie facultative est désactivée par défaut (accord explicite requis) et conservée 30 jours maximum.",
+    "en": "The Status page now strictly separates public project progress, official developer benchmarks, threshold-protected community aggregates and local device diagnostics. Optional performance telemetry is now disabled by default (explicit opt-in) with 30-day raw retention."
+   },
+   "items": [
+    {
+     "fr": "Télémétrie de performance facultative désactivée par défaut : aucune donnée n’est envoyée sans accord explicite ; la désactivation est immédiate et n’affecte aucune fonctionnalité",
+     "en": "Optional performance telemetry disabled by default: nothing is sent without explicit opt-in; withdrawal is immediate and never breaks any feature"
+    },
+    {
+     "fr": "Séparation stricte entre benchmarks officiels publiés par l’équipe et statistiques communautaires agrégées (seuils min. 10 contributeurs distincts, 30 sessions qualifiantes, délai 24 h)",
+     "en": "Strict separation between developer-published official benchmarks and aggregated community statistics (min. 10 distinct contributors, 30 qualifying sessions, 24h delay)"
+    },
+    {
+     "fr": "Nouvelle section « Ton appareil — Diagnostics locaux » avec copie et export nettoyés inspectables avant partage",
+     "en": "New “Your device — Local diagnostics” section with inspectable, sanitized copy and export report"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-05",
    "tag": "update",
    "title": {
     "fr": "Stockage sur disque (OPFS), 360 Hz et fluidité",
@@ -149,93 +175,7 @@
    "body": {
     "fr": "Ajout progressif des tuiles des mods et des cartes de beatmaps, correctif SignalR à la déconnexion et rapports d’erreur plus fiables.",
     "en": "Progressive attachment of mod panels and beatmap cards, a SignalR logout fix and more reliable error reports."
-   },
-   "items": [
-    {
-     "fr": "Étalement de l’ajout des tuiles du menu des mods sur plusieurs frames dans le navigateur",
-     "en": "Spread browser mod-panel attachment over update frames instead of finalising every panel at once"
-    },
-    {
-     "fr": "Ajout progressif des cartes de beatmaps préchargées, y compris la pagination et les changements de taille",
-     "en": "Attach preloaded beatmap cards progressively, including pagination and card-size changes"
-    },
-    {
-     "fr": "Les rafraîchissements des amis ne remontent plus d’erreur si la connexion SignalR est détruite pendant la déconnexion",
-     "en": "Ignore friends refreshes against a disposed SignalR connection during logout"
-    },
-    {
-     "fr": "Conservation des erreurs fatales après des avertissements répétitifs filtrés et correction des durées réseau négatives",
-     "en": "Preserve fatal errors after suppressed repeated warnings and keep resource timing durations non-negative"
-    }
-   ]
-  },
-  {
-   "date": "2026-11-11",
-   "tag": "update",
-   "title": {
-    "fr": "Chat, récupération du compte et profils BBCode",
-    "en": "Chat, account recovery and BBCode profiles"
-   },
-   "body": {
-    "fr": "Correctif du plantage à l’ouverture du chat, récupération du mot de passe par e-mail et mise en forme BBCode des profils dans le jeu.",
-    "en": "A fix for the chat-opening crash, password recovery by email, and BBCode formatting for in-game profiles."
-   },
-   "items": [
-    {
-     "fr": "L’ouverture du chat ne plante plus quand la détection des liens expire ; le texte reste visible",
-     "en": "Opening chat no longer crashes when link detection times out; message text stays visible"
-    },
-    {
-     "fr": "Récupération du mot de passe par e-mail, avec lien temporaire à usage unique et révocation des sessions existantes",
-     "en": "Password recovery by email, with an expiring single-use link and revocation of existing sessions"
-    },
-    {
-     "fr": "Mise en forme BBCode de la page me! en jeu : gras, italique, souligné, barré, couleurs, tailles, liens et images",
-     "en": "BBCode formatting on the in-game me! page: bold, italic, underline, strike, colours, sizes, links and images"
-    },
-    {
-     "fr": "Les beatmaps mania, taiko et catch non prises en charge sont refusées avec une explication",
-     "en": "Unsupported mania, taiko and catch beatmaps are rejected with an explanation"
-    },
-    {
-     "fr": "Les messages de connexion précisent que les scores sont envoyés uniquement au serveur privé xc osu",
-     "en": "Connection notices explain that scores are sent to the xc osu private server only"
-    }
-   ]
-  },
-  {
-   "date": "2026-11-11",
-   "tag": "update",
-   "title": {
-    "fr": "Plantages corrigés, sauvegarde de tes données",
-    "en": "Crash fixes and a backup of your data"
-   },
-   "body": {
-    "fr": "Les beatmaps avec vidéo ne font plus planter le jeu, et le launcher peut exporter puis réimporter tout ce que ton navigateur stocke pour xc-osu!.",
-    "en": "Beatmaps with a video no longer crash the game, and the launcher can export and re-import everything your browser stores for xc-osu!."
-   },
-   "items": [
-    {
-     "fr": "Beatmaps avec vidéo : la map se lance, la vidéo est simplement ignorée",
-     "en": "Beatmaps with a video: the map starts, the video is simply skipped"
-    },
-    {
-     "fr": "Options → Exporter / Importer les données : beatmaps, skins, scores, réglages et connexion dans un fichier .xcbak",
-     "en": "Options → Export / Import data: beatmaps, skins, scores, settings and login in one .xcbak file"
-    },
-    {
-     "fr": "La sensibilité de la souris s’applique dès l’entrée en plein écran",
-     "en": "Mouse sensitivity applies as soon as the game goes fullscreen"
-    },
-    {
-     "fr": "Chat : les noms restent affichés dans l’historique ; la liste des joueurs en ligne s’affiche tout de suite",
-     "en": "Chat: names stay visible in the history; the online players list shows up right away"
-    },
-    {
-     "fr": "Lien vers le site dans la barre du launcher, nouvel avatar par défaut",
-     "en": "Website link in the launcher rail, new default avatar"
-    }
-   ]
+   }
   },
   {
    "date": "2026-11-11",
@@ -245,172 +185,8 @@
     "en": "xc-osu! has its website"
    },
    "body": {
-    "fr": "Profils, réglages du compte, classements, beatmaps, équipes, actualités, wiki et journal des modifications sont sur osu.xcsoftworks.com/web. Les liens ouverts depuis le jeu (profil, beatmap, score, « signaler un problème ») y mènent maintenant.",
-    "en": "Profiles, account settings, rankings, beatmaps, teams, news, wiki and changelog live at osu.xcsoftworks.com/web. Links opened from the game (profile, beatmap, score, “report an issue”) now lead there."
-   },
-   "items": [
-    {
-     "fr": "Modifier son profil : avatar, bannière, page « me! », mot de passe, équipe",
-     "en": "Edit your profile: avatar, cover, “me!” page, password, team"
-    },
-    {
-     "fr": "Wiki en français et en anglais : performances, son, contrôles, dépannage, vie privée",
-     "en": "Wiki in French and English: performance, sound, controls, troubleshooting, privacy"
-    },
-    {
-     "fr": "Actualités et journal des modifications, aussi lisibles dans le jeu",
-     "en": "News and changelog, also readable inside the game"
-    }
-   ]
-  },
-  {
-   "date": "2026-11-11",
-   "tag": "diagnostics",
-   "title": {
-    "fr": "Alerte quand le navigateur dessine sans carte graphique",
-    "en": "A warning when the browser draws without the graphics card"
-   },
-   "body": {
-    "fr": "Si le navigateur fait le rendu avec le processeur (accélération matérielle coupée ou pilote bloqué), le jeu est injouable quelle que soit la carte graphique. Le launcher le détecte maintenant et explique comment réactiver l’accélération.",
-    "en": "When the browser renders on the CPU (hardware acceleration off or driver blocked), the game is unplayable whatever the graphics card. The launcher now detects it and explains how to turn acceleration back on."
-   }
-  },
-  {
-   "date": "2026-11-11",
-   "tag": "correctifs",
-   "title": {
-    "fr": "Correctif : erreur du chat en pleine partie",
-    "en": "Fix: chat error in the middle of a play"
-   },
-   "body": {
-    "fr": "Les diagnostics ont remonté une erreur du chat qui pouvait interrompre une partie quand le serveur répondait sans message. Elle est corrigée dans cette version.",
-    "en": "Diagnostics reported a chat error that could interrupt a play when the server answered without any message. It is fixed in this version."
-   }
-  },
-  {
-   "date": "2026-11-10",
-   "tag": "nouveautés",
-   "title": {
-    "fr": "Le point sur xc-osu!",
-    "en": "What’s new in xc-osu!"
-   },
-   "body": {
-    "fr": "Le launcher évolue : choisis tes réglages, découvre les dernières nouvelles et retrouve l’état du portage avant de lancer une partie. Le moteur se prépare en arrière-plan pendant ta visite.",
-    "en": "The launcher is evolving: choose your settings, catch up on news and check port progress before playing. The engine prepares in the background while you browse."
-   }
-  },
-  {
-   "date": "2026-11-10",
-   "tag": "performances",
-   "title": {
-    "fr": "Un historique pour suivre les performances",
-    "en": "A history to track performance"
-   },
-   "body": {
-    "fr": "L’onglet État présente les mesures reçues, regroupées par version, GPU et configuration. Temps des images et saccades permettent de suivre le comportement du jeu. Les résultats dépendent du matériel et du nombre de sessions : ils ne garantissent pas un gain de FPS.",
-    "en": "The Status tab shows collected measurements grouped by version, GPU and configuration. Frame times and stutters help track game behavior. Results depend on hardware and sample sizes; they do not guarantee higher FPS."
-   }
-  },
-  {
-   "date": "2026-11-10",
-   "tag": "mobile",
-   "title": {
-    "fr": "Un préréglage pour iPhone et iPad",
-    "en": "An iPhone and iPad preset"
-   },
-   "body": {
-    "fr": "Dans les options, le préréglage iPhone / iPad limite la résolution de rendu et réduit les workers en réserve. Il désactive aussi le plein écran automatique et le verrouillage du pointeur. Ces réglages s’appliquent au prochain lancement ; la compatibilité reste à vérifier selon le navigateur.",
-    "en": "In Options, the iPhone / iPad preset limits render resolution and reduces idle workers. It also disables automatic fullscreen and pointer lock. Settings apply on the next launch; compatibility still depends on the browser."
-   }
-  },
-  {
-   "date": "2026-11-10",
-   "tag": "diagnostics",
-   "title": {
-    "fr": "Mieux comprendre les saccades et les erreurs",
-    "en": "Understanding stutters and errors"
-   },
-   "body": {
-    "fr": "Les diagnostics de performance disposent d’une vue locale pour consulter les mesures. Les graphiques en jeu et la console restent accessibles avec Ctrl+Alt+P et Ctrl+Alt+L. Tu peux désactiver l’envoi des diagnostics dans les options.",
-    "en": "Performance diagnostics include a local view for inspecting measurements. In-game graphs and the console remain available with Ctrl+Alt+P and Ctrl+Alt+L. You can disable diagnostic uploads in Options."
-   }
-  },
-  {
-   "date": "2026-11-10",
-   "tag": "launcher",
-   "title": {
-    "fr": "Nouveau launcher",
-    "en": "New launcher"
-   },
-   "body": {
-    "fr": "Le moteur se télécharge en arrière-plan dès l’ouverture de la page, pendant que tu règles ton lancement.",
-    "en": "The engine now downloads in the background as soon as the page opens, while you set up your launch."
-   },
-   "items": [
-    {
-     "fr": "Limiteurs RAM (GC souple / strict), CPU (cœurs annoncés, threads, thread pool), plafonds FPS / update / arrière-plan",
-     "en": "RAM limiters (soft / hard GC), CPU limiters (reported cores, workers, thread pool), FPS / update / background caps"
-    },
-    {
-     "fr": "Résolution de rendu, préférence GPU, canvas faible latence, MSAA, latence audio",
-     "en": "Render resolution, GPU preference, low-latency canvas, MSAA, audio latency"
-    },
-    {
-     "fr": "Graphiques de performance en jeu (Ctrl+Alt+P) et console (Ctrl+Alt+L)",
-     "en": "In-game performance graphs (Ctrl+Alt+P) and console (Ctrl+Alt+L)"
-    },
-    {
-     "fr": "Lancement verbeux : les vraies étapes et les vrais logs du moteur",
-     "en": "Verbose launch: the engine’s real stages and real logs"
-    }
-   ]
-  },
-  {
-   "date": "2026-11-09",
-   "tag": "perf",
-   "title": {
-    "fr": "Build AOT mixte (test)",
-    "en": "Mixed AOT build (test)"
-   },
-   "body": {
-    "fr": "Une partie des assemblies compilée en WebAssembly natif au lieu de l’interpréteur. Disponible sur /aot/ pour les tests, pas encore par défaut.",
-    "en": "Part of the assemblies compiled to native WebAssembly instead of the interpreter. Available at /aot/ for testing, not the default yet."
-   }
-  },
-  {
-   "date": "2026-11-09",
-   "tag": "online",
-   "title": {
-    "fr": "Serveur xc-osu! en ligne",
-    "en": "xc-osu! server online"
-   },
-   "body": {
-    "fr": "API compatible lazer hébergée ici : comptes, scores, pp calculés avec les calculateurs officiels, classements, chat, amis, spectateur et multijoueur via SignalR. Les beatmaps arrivent par des miroirs (catboy.best, osu.direct, nerinyan).",
-    "en": "Lazer-compatible API hosted here: accounts, scores, pp from the official calculators, rankings, chat, friends, spectator and multiplayer over SignalR. Beatmaps come from mirrors (catboy.best, osu.direct, nerinyan)."
-   }
-  },
-  {
-   "date": "2026-11-09",
-   "tag": "database",
-   "title": {
-    "fr": "Le vrai Realm, compilé en wasm",
-    "en": "The real Realm, compiled to wasm"
-   },
-   "body": {
-    "fr": "realm-core d’origine compilé avec pthreads, avec une couche fichiers cohérente (xcvfs) pour read/write/mmap. Fini le shim en mémoire : ta base est un vrai fichier .realm sauvegardé dans IndexedDB.",
-    "en": "The original realm-core built with pthreads, plus a coherent file layer (xcvfs) for read/write/mmap. No more in-memory shim: your database is a real .realm file saved in IndexedDB."
-   }
-  },
-  {
-   "date": "2026-11-09",
-   "tag": "audio",
-   "title": {
-    "fr": "xcbass : l’audio sans BASS",
-    "en": "xcbass: audio without BASS"
-   },
-   "body": {
-    "fr": "Réimplémentation de l’API BASS / BASS_FX / BASSmix en C (décodeurs dr_* et stb_vorbis, tempo signalsmith), mixée dans un tampon partagé lu par un AudioWorklet.",
-    "en": "A C reimplementation of the BASS / BASS_FX / BASSmix API (dr_* and stb_vorbis decoders, signalsmith tempo), mixed into a shared ring read by an AudioWorklet."
+    "fr": "Profils, réglages du compte, classements, beatmaps, équipes, actualités, wiki et journal des modifications sont sur osu.xcsoftworks.com/web.",
+    "en": "Profiles, account settings, rankings, beatmaps, teams, news, wiki and changelog live at osu.xcsoftworks.com/web."
    }
   },
   {
@@ -426,281 +202,236 @@
    }
   }
  ],
+ "browsers": [
+  {
+   "platform": { "en": "Chromium desktop (Chrome, Edge, Brave)", "fr": "Chromium PC (Chrome, Edge, Brave)" },
+   "status": "supported",
+   "note": { "en": "Primary target. WebGL2, OffscreenCanvas, OPFS and up to 360 Hz pacing tested.", "fr": "Cible principale. WebGL2, OffscreenCanvas, OPFS et cadencement jusqu’à 360 Hz testés." }
+  },
+  {
+   "platform": { "en": "Firefox desktop", "fr": "Firefox PC" },
+   "status": "validating",
+   "note": { "en": "Runs with WebGL2 + SharedArrayBuffer, but frame pacing and audio latency remain under validation.", "fr": "Fonctionne avec WebGL2 + SharedArrayBuffer, mais le cadencement et la latence audio restent en validation." }
+  },
+  {
+   "platform": { "en": "Safari (macOS)", "fr": "Safari (macOS)" },
+   "status": "validating",
+   "note": { "en": "Playable on Apple Silicon; lower refresh cadence and WebKit IndexedDB quirks under validation.", "fr": "Jouable sur Apple Silicon ; cadence d’images plus basse et particularités WebKit en validation." }
+  },
+  {
+   "platform": { "en": "Safari (iOS / iPadOS)", "fr": "Safari (iOS / iPadOS)" },
+   "status": "partial",
+   "note": { "en": "Dedicated iOS preset reduces memory pressure, but strict WebKit RAM limits can still reload tabs.", "fr": "Le préréglage iOS réduit l’empreinte mémoire, mais les limites RAM strictes de WebKit peuvent encore recharger l’onglet." }
+  }
+ ],
  "progress": [
   {
-   "name": {
-    "fr": "Rendu WebGL2",
-    "en": "WebGL2 rendering"
-   },
-   "weight": 3,
-   "status": "done"
-  },
-  {
-   "name": {
-    "fr": "Multithreading",
-    "en": "Multithreading"
-   },
-   "weight": 3,
-   "status": "done"
-  },
-  {
-   "name": {
-    "fr": "Audio (xcbass)",
-    "en": "Audio (xcbass)"
-   },
-   "weight": 3,
-   "status": "done"
-  },
-  {
-   "name": {
-    "fr": "Base de données Realm",
-    "en": "Realm database"
-   },
-   "weight": 3,
-   "status": "done"
-  },
-  {
-   "name": {
-    "fr": "Sauvegarde locale",
-    "en": "Local saves"
-   },
-   "weight": 2,
-   "status": "done"
-  },
-  {
-   "name": {
-    "fr": "Clavier, souris, tactile, manette",
-    "en": "Keyboard, mouse, touch, gamepad"
-   },
-   "weight": 2,
-   "status": "done"
-  },
-  {
-   "name": {
-    "fr": "Tablettes graphiques",
-    "en": "Drawing tablets"
-   },
-   "weight": 1,
-   "status": "partial",
-   "note": {
-    "fr": "Stylet via Pointer Events ; WebHID pas encore",
-    "en": "Pen via Pointer Events; WebHID not yet"
-   }
-  },
-  {
-   "name": {
-    "fr": "Import beatmaps / skins",
-    "en": "Beatmap / skin import"
-   },
-   "weight": 2,
-   "status": "done"
-  },
-  {
-   "name": {
-    "fr": "Comptes, scores, pp, classements",
-    "en": "Accounts, scores, pp, rankings"
-   },
-   "weight": 3,
-   "status": "done"
-  },
-  {
-   "name": {
-    "fr": "Téléchargement de beatmaps",
-    "en": "Beatmap downloads"
-   },
-   "weight": 2,
-   "status": "done"
-  },
-  {
-   "name": {
-    "fr": "Spectateur / multijoueur",
-    "en": "Spectator / multiplayer"
-   },
-   "weight": 2,
-   "status": "done"
-  },
-  {
-   "name": {
-    "fr": "Modes osu!taiko / osu!catch / osu!mania",
-    "en": "osu!taiko / osu!catch / osu!mania modes"
-   },
+   "name": { "fr": "Rendu WebGL2 (OffscreenCanvas)", "en": "WebGL2 rendering (OffscreenCanvas)" },
    "weight": 3,
    "status": "done",
-   "note": {
-    "fr": "Jeu, star rating, pp, classements, médailles et vérification des replays",
-    "en": "Gameplay, star rating, pp, rankings, medals and replay verification"
-   }
+   "note": { "fr": "Worker dédié, batching et renderbuffers persistants", "en": "Dedicated worker, command batching and persistent renderbuffers" }
   },
   {
-   "name": {
-    "fr": "Vidéos (storyboards, fonds)",
-    "en": "Video (storyboards, backgrounds)"
-   },
+   "name": { "fr": "Multithreading WebAssembly", "en": "WebAssembly multithreading" },
+   "weight": 3,
+   "status": "done",
+   "note": { "fr": "Threads .NET update, rendu, audio et entrées sur SharedArrayBuffer", "en": "Real .NET update, draw, audio and input threads over SharedArrayBuffer" }
+  },
+  {
+   "name": { "fr": "Audio (xcbass + AudioWorklet)", "en": "Audio (xcbass + AudioWorklet)" },
+   "weight": 3,
+   "status": "done",
+   "note": { "fr": "Mixeur natif C, 64 voix directes, 500/1000 Hz automatique", "en": "Native C mixer, 64 direct voices, automatic 500/1000 Hz" }
+  },
+  {
+   "name": { "fr": "Base de données Realm (wasm)", "en": "Realm database (wasm)" },
+   "weight": 3,
+   "status": "done"
+  },
+  {
+   "name": { "fr": "Stockage local (IndexedDB + OPFS)", "en": "Local storage (IndexedDB + OPFS)" },
+   "weight": 2,
+   "status": "done",
+   "note": { "fr": "Fichiers sur disque OPFS, migration auto, sauvegardes .xcbak", "en": "Disk-backed OPFS files, auto-migration, .xcbak backups" }
+  },
+  {
+   "name": { "fr": "Clavier, souris, tactile, manette", "en": "Keyboard, mouse, touch, gamepad" },
+   "weight": 2,
+   "status": "done"
+  },
+  {
+   "name": { "fr": "Tablettes graphiques", "en": "Drawing tablets" },
+   "weight": 1,
+   "status": "partial",
+   "note": { "fr": "Stylet via Pointer Events ; accès direct WebHID non implémenté", "en": "Pen via Pointer Events; direct WebHID access not yet implemented" }
+  },
+  {
+   "name": { "fr": "Import beatmaps / skins", "en": "Beatmap / skin import" },
+   "weight": 2,
+   "status": "done"
+  },
+  {
+   "name": { "fr": "Comptes, scores, pp, classements", "en": "Accounts, scores, pp, rankings" },
+   "weight": 3,
+   "status": "done",
+   "note": { "fr": "2FA, vérification de replays, médailles et export RGPD", "en": "2FA, replay verification, medals and account data export" }
+  },
+  {
+   "name": { "fr": "Téléchargement de beatmaps", "en": "Beatmap downloads" },
+   "weight": 2,
+   "status": "done"
+  },
+  {
+   "name": { "fr": "Spectateur et multijoueur", "en": "Spectator and multiplayer" },
+   "weight": 2,
+   "status": "validating",
+   "note": { "fr": "Implémenté via SignalR ; stabilité longue durée multi-navigateurs en validation", "en": "Implemented over SignalR; long-session cross-browser stability under validation" }
+  },
+  {
+   "name": { "fr": "Modes osu!taiko / osu!catch / osu!mania", "en": "osu!taiko / osu!catch / osu!mania modes" },
+   "weight": 3,
+   "status": "validating",
+   "note": { "fr": "Jouables avec pp, classements, médailles et replays ; quick/ranked réservés à osu! et validation continue", "en": "Playable with pp, rankings, medals and replays; quick/ranked stay osu!-only and validation continues" }
+  },
+  {
+   "name": { "fr": "Vidéos (storyboards, fonds)", "en": "Video (storyboards, backgrounds)" },
    "weight": 1,
    "status": "todo",
-   "note": {
-    "fr": "FFmpeg n’est pas encore porté",
-    "en": "FFmpeg is not ported yet"
-   }
+   "note": { "fr": "FFmpeg n’est pas porté ; les maps se lancent sans la vidéo", "en": "FFmpeg is not ported; beatmaps play without video" }
   },
   {
-   "name": {
-    "fr": "Build AOT (performances)",
-    "en": "AOT build (performance)"
-   },
+   "name": { "fr": "Build AOT (WebAssembly natif)", "en": "AOT build (native WebAssembly)" },
    "weight": 2,
    "status": "done",
-   "note": {
-    "fr": "Déployé à la racine",
-    "en": "Deployed at the root"
-   }
+   "note": { "fr": "Déployé en production avec pack de ressources à la demande", "en": "Deployed in production with on-demand resource pack" }
   },
   {
-   "name": {
-    "fr": "Launcher",
-    "en": "Launcher"
-   },
+   "name": { "fr": "Launcher et diagnostics locaux", "en": "Launcher and local diagnostics" },
+   "weight": 1,
+   "status": "done",
+   "note": { "fr": "Diagnostics locaux sans envoi auto et télémétrie volontaire protégée", "en": "Local-only diagnostics and privacy-preserving opt-in telemetry" }
+  },
+  {
+   "name": { "fr": "Site web (profils, classements, beatmaps)", "en": "Website (profiles, rankings, beatmaps)" },
+   "weight": 2,
+   "status": "done"
+  },
+  {
+   "name": { "fr": "Wiki, actualités, journal des modifications", "en": "Wiki, news, changelog" },
    "weight": 1,
    "status": "done"
   },
   {
-   "name": {
-    "fr": "Site web (profils, classements, beatmaps)",
-    "en": "Website (profiles, rankings, beatmaps)"
-   },
+   "name": { "fr": "Compatibilité Safari / iOS / Firefox", "en": "Safari / iOS / Firefox compatibility" },
    "weight": 2,
-   "status": "done",
-   "note": {
-    "fr": "osu.xcsoftworks.com/web",
-    "en": "osu.xcsoftworks.com/web"
-   }
-  },
-  {
-   "name": {
-    "fr": "Wiki, actualités, journal des modifications",
-    "en": "Wiki, news, changelog"
-   },
-   "weight": 1,
-   "status": "done",
-   "note": {
-    "fr": "Dans le jeu et sur le site",
-    "en": "In the game and on the website"
-   }
-  },
-  {
-   "name": {
-    "fr": "Diagnostics et historique de performance",
-    "en": "Diagnostics and performance history"
-   },
-   "status": "done",
-   "weight": 1,
-   "note": {
-    "fr": "Vue locale et historique disponibles",
-    "en": "Local view and history available"
-   }
-  },
-  {
-   "name": {
-    "fr": "Compatibilité Safari / iOS / Firefox",
-    "en": "Safari / iOS / Firefox compatibility"
-   },
    "status": "partial",
-   "weight": 2,
-   "note": {
-    "fr": "Préréglage iOS disponible ; validation navigateurs incomplète",
-    "en": "iOS preset available; browser validation incomplete"
-   }
+   "note": { "fr": "Préréglage iOS et correctifs WebKit présents ; validation complète en cours", "en": "iOS preset and WebKit fixes shipped; full cross-browser validation ongoing" }
   },
   {
-   "name": {
-    "fr": "Fluidité et cadence des mises à jour",
-    "en": "Smoothness and update pacing"
-   },
-   "status": "done",
+   "name": { "fr": "Fluidité et cadencement haute fréquence", "en": "Smoothness and high-refresh pacing" },
    "weight": 3,
-   "note": {
-    "fr": "Validé en partie jusqu’à 360 Hz sur PC ; OPFS + rendu allégé",
-    "en": "Validated in gameplay up to 360 Hz on desktop; OPFS + lighter rendering"
-   }
+   "status": "validating",
+   "note": { "fr": "Validé jusqu’à 360 Hz sur PC Chromium ; cartes extrêmes 50★+ et autres navigateurs en validation", "en": "Validated up to 360 Hz on desktop Chromium; extreme 50★+ maps and non-Chromium browsers under validation" }
   }
  ],
  "issues": [
   {
-   "severity": "low",
-   "title": {
-    "fr": "taiko / catch / mania : modes multijoueur rapides",
-    "en": "taiko / catch / mania: quick & ranked play"
+   "severity": "medium",
+   "reviewed": "2026-12-05",
+   "title": { "fr": "Pas de lecture vidéo", "en": "No video playback" },
+   "impact": {
+    "fr": "Les vidéos de storyboard et d’arrière-plan sont ignorées (FFmpeg non porté). Les beatmaps qui contiennent une vidéo restent entièrement jouables.",
+    "en": "Storyboard and background videos are skipped (FFmpeg is not ported). Beatmaps that include video remain fully playable."
    },
-   "body": {
-    "fr": "Les quatre modes sont jouables avec scores, pp, classements et médailles. Quick play et ranked play restent réservés à osu!, comme sur lazer.",
-    "en": "All four modes are playable with scores, pp, rankings and medals. Quick play and ranked play stay osu!-only, as on lazer."
-   }
+   "workaround": {
+    "fr": "Aucune action requise : la vidéo est ignorée automatiquement sans planter le jeu.",
+    "en": "No action needed: video playback is skipped cleanly without crashing."
+   },
+   "body": { "fr": "Les vidéos de storyboard et de fond ne sont pas lues (FFmpeg non porté). Les beatmaps qui en ont une se jouent sans la vidéo.", "en": "Storyboard and background videos don’t play (FFmpeg not ported). Beatmaps that have one play without it." }
   },
   {
    "severity": "medium",
-   "title": {
-    "fr": "Pas de vidéo",
-    "en": "No video"
+   "reviewed": "2026-12-05",
+   "title": { "fr": "Validation Firefox, Safari et iOS incomplète", "en": "Incomplete Firefox, Safari and iOS validation" },
+   "impact": {
+    "fr": "Le moteur nécessite WebGL2, SharedArrayBuffer et l’isolation cross-origin. Les performances, la latence audio et la stabilité mémoire sur iOS Safari sont moins homogènes que sur Chromium PC.",
+    "en": "The engine requires WebGL2, SharedArrayBuffer and cross-origin isolation. Frame pacing, audio latency and memory stability on iOS Safari are less consistent than on desktop Chromium."
    },
-   "body": {
-    "fr": "Les vidéos de storyboard et de fond ne sont pas lues (FFmpeg non porté). Les beatmaps qui en ont une se jouent sans la vidéo.",
-    "en": "Storyboard and background videos don’t play (FFmpeg not ported). Beatmaps that have one play without it."
-   }
+   "workaround": {
+    "fr": "Utilise Chrome, Edge ou Brave sur PC pour la meilleure fluidité ; sur iPhone/iPad, garde le préréglage « iPhone / iPad » actif.",
+    "en": "Use desktop Chrome, Edge or Brave for best pacing; on iPhone/iPad, keep the “iPhone / iPad” preset enabled."
+   },
+   "body": { "fr": "Il faut SharedArrayBuffer, WebGL2 et l’isolation cross-origin. Firefox et Safari sont moins testés.", "en": "Needs SharedArrayBuffer, WebGL2 and cross-origin isolation. Firefox and Safari are less tested." }
   },
   {
    "severity": "low",
-   "title": {
-    "fr": "Premier lancement lourd",
-    "en": "Heavy first launch"
+   "reviewed": "2026-12-05",
+   "title": { "fr": "Premier téléchargement lourd", "en": "Heavy initial engine download" },
+   "impact": {
+    "fr": "La première ouverture télécharge environ 180 Mo d’assemblages WebAssembly et de ressources.",
+    "en": "The first visit downloads roughly 180 MB of WebAssembly assemblies and built-in resources."
    },
-   "body": {
-    "fr": "Le premier téléchargement du moteur est gros ; les suivants viennent du cache du navigateur.",
-    "en": "The first engine download is large; later launches come from the browser cache."
-   }
+   "workaround": {
+    "fr": "Les lancements suivants chargent quasi instantanément depuis le cache navigateur (garde le stockage persistant autorisé).",
+    "en": "Subsequent launches load quickly from the browser cache (keep persistent storage allowed)."
+   },
+   "body": { "fr": "Le premier téléchargement du moteur est gros ; les suivants viennent du cache du navigateur.", "en": "The first engine download is large; later launches come from the browser cache." }
   },
   {
    "severity": "low",
-   "title": {
-    "fr": "Testé surtout sous Chromium",
-    "en": "Mostly tested on Chromium"
+   "reviewed": "2026-12-05",
+   "title": { "fr": "Maps de visualisation extrêmement denses (50★+)", "en": "Extreme dense visualisation beatmaps (50★+)" },
+   "impact": {
+    "fr": "Les beatmaps jouables classiques tiennent jusqu’à 360 Hz sur PC, mais les maps de visualisation extrêmes avec des centaines d’objets simultanés peuvent saturer le thread CPU dans un navigateur.",
+    "en": "Normal playable beatmaps sustain up to 360 Hz on desktop, but extreme visualisation maps with hundreds of simultaneous objects can still bottleneck the CPU update thread in a browser."
    },
-   "body": {
-    "fr": "Il faut SharedArrayBuffer, WebGL2 et l’isolation cross-origin. Firefox et Safari sont moins testés.",
-    "en": "Needs SharedArrayBuffer, WebGL2 and cross-origin isolation. Firefox and Safari are less tested."
-   }
+   "workaround": {
+    "fr": "Baisse l’échelle de rendu ou désactive les effets/storyboards lourds si tu visionnes des replays de stress-test.",
+    "en": "Lower render scale or disable heavy visual effects when watching stress-test visualisation replays."
+   },
+   "body": { "fr": "Les beatmaps de jeu normales tournent jusqu’à 360 Hz sur PC, mais les maps de visualisation extrêmes avec des centaines d’objets simultanés (type 50★+) peuvent encore limiter la cadence CPU dans un navigateur.", "en": "Normal gameplay beatmaps run smoothly up to 360 Hz on desktop, but extreme visualisation maps with hundreds of simultaneous objects (50★+) can still bottleneck CPU updates in a browser." }
   },
   {
    "severity": "low",
-   "title": {
-    "fr": "Maps de visualisation extrêmement denses",
-    "en": "Extreme dense visualisation beatmaps"
+   "reviewed": "2026-12-05",
+   "title": { "fr": "taiko / catch / mania : modes rapides et classés", "en": "taiko / catch / mania: quick & ranked play" },
+   "impact": {
+    "fr": "Les quatre modes sont jouables avec scores, pp, classements et médailles, mais Quick Play et Ranked Play restent réservés à osu! standard.",
+    "en": "All four modes support scores, pp, rankings and medals, but Quick Play and Ranked Play remain osu! standard only."
    },
-   "body": {
-    "fr": "Les beatmaps de jeu normales tournent jusqu’à 360 Hz sur PC, mais les maps de visualisation extrêmes avec des centaines d’objets simultanés (type 50★+) peuvent encore limiter la cadence CPU dans un navigateur.",
-    "en": "Normal gameplay beatmaps run smoothly up to 360 Hz on desktop, but extreme visualisation maps with hundreds of simultaneous objects (50★+) can still bottleneck CPU updates in a browser."
-   }
+   "workaround": {
+    "fr": "Utilise les salons multijoueur personnalisés ou les playlists pour jouer aux autres modes en ligne.",
+    "en": "Use custom multiplayer rooms or playlists to play other modes online."
+   },
+   "body": { "fr": "Les quatre modes sont jouables avec scores, pp, classements et médailles. Quick play et ranked play restent réservés à osu!, comme sur lazer.", "en": "All four modes are playable with scores, pp, rankings and medals. Quick play and ranked play stay osu!-only, as on lazer." }
   },
   {
    "severity": "low",
-   "title": {
-    "fr": "Tablettes : prise en charge limitée",
-    "en": "Limited tablet support"
+   "reviewed": "2026-12-05",
+   "title": { "fr": "Tablettes graphiques : pas de pilote WebHID direct", "en": "Drawing tablets: no direct WebHID driver" },
+   "impact": {
+    "fr": "Les tablettes fonctionnent via les événements pointeur du navigateur (pilote système requis) sans configuration intégrée de zone OpenTabletDriver.",
+    "en": "Tablets work through standard browser Pointer Events (OS driver required) without built-in OpenTabletDriver area mapping."
    },
-   "body": {
-    "fr": "Le stylet passe par les événements du navigateur. L’accès direct WebHID n’est pas encore disponible.",
-    "en": "Pen input uses browser events. Direct WebHID access is not yet available."
-   }
+   "workaround": {
+    "fr": "Configure la zone et le lissage dans le pilote système (ex. OpenTabletDriver) en mode absolu.",
+    "en": "Configure active area and filters in your OS tablet driver (e.g. OpenTabletDriver) in absolute mode."
+   },
+   "body": { "fr": "Le stylet passe par les événements du navigateur. L’accès direct WebHID n’est pas encore disponible.", "en": "Pen input uses browser events. Direct WebHID access is not yet available." }
   },
   {
    "severity": "low",
-   "title": {
-    "fr": "Forums, boutique et tournois absents",
-    "en": "No forums, store or tournaments"
+   "reviewed": "2026-12-05",
+   "title": { "fr": "Forums, boutique et tournois absents", "en": "No forums, store or tournaments" },
+   "impact": {
+    "fr": "Ces sections communautaires du site officiel ne font pas partie de xc-osu!.",
+    "en": "These official website sections are not part of xc-osu!."
    },
-   "body": {
-    "fr": "Ces parties du site officiel n’existent pas sur xc-osu!. Leurs liens mènent à une page qui l’explique ; pour signaler un problème, voir le wiki.",
-    "en": "These parts of the official website do not exist on xc-osu!. Their links lead to a page saying so; to report a problem, see the wiki."
-   }
+   "workaround": {
+    "fr": "Consulte le wiki sur le site web pour la documentation et le signalement de bugs.",
+    "en": "Use the website wiki for documentation and issue reporting."
+   },
+   "body": { "fr": "Ces parties du site officiel n’existent pas sur xc-osu!. Leurs liens mènent à une page qui l’explique ; pour signaler un problème, voir le wiki.", "en": "These parts of the official website do not exist on xc-osu!. Their links lead to a page saying so; to report a problem, see the wiki." }
   }
  ]
 }

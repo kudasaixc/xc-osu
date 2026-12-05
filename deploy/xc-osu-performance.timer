@@ -1,8 +1,9 @@
 [Unit]
-Description=Refresh xc-osu performance history every 15 minutes
+Description=Refresh privacy-preserving xc-osu community performance aggregates hourly (fixed weekly windows, 24h delay)
 
 [Timer]
-OnCalendar=*:0/15
+OnCalendar=hourly
+RandomizedDelaySec=120
 Persistent=true
 Unit=xc-osu-performance.service
 

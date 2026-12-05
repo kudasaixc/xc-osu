@@ -77,7 +77,9 @@ function shell() {
     <footer class="foot">
       <span>xc-osu!: xc softworks</span>
       <span class="foot-links">
+        <a href="/?tab=status">${t('Status', 'État')}</a>
         <a href="${L('/home/changelog')}">${t('Changelog', 'Journal des modifications')}</a>
+        <a href="${L('/wiki/Privacy')}">${t('Privacy', 'Confidentialité')}</a>
         <a href="/">${t('Open the game', 'Ouvrir le jeu')}</a>
         <button type="button" class="link" id="lang">${state.lang === 'fr' ? 'English' : 'Français'}</button>
       </span>

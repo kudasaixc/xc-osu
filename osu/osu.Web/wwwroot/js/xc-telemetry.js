@@ -1,8 +1,11 @@
-// Bounded, acknowledged telemetry outbox. One storage key per session avoids cross-tab overwrites.
+// Bounded, acknowledged opt-in telemetry outbox. One storage key per session avoids cross-tab overwrites.
+// Optional performance telemetry is OFF by default and only runs when explicitly enabled by the user.
 const PREFIX = 'xc.tm.v1.';
 const LOCAL_PREFIX = 'xc.tm.local.v1.';
-const LIVE_PREFIX = 'xc.tm.live.v1.'; // one small marker per running session: a marker left without an end = unclean exit
-const IID_KEY = 'xc.tm.iid';          // random installation id: links the sessions of one browser, nothing else
+const LIVE_PREFIX = 'xc.tm.live.v1.';
+const IID_KEY = 'xc.tm.iid';
+const LAUNCHER_KEY = 'xc.launcher.v1';
+
 export function localSessions() {
   try {
     return Object.keys(localStorage).filter(k => k.startsWith(LOCAL_PREFIX)).flatMap(k => {
@@ -14,24 +17,77 @@ export function clearLocalSessions() {
   for (const s of localSessions()) { try { localStorage.removeItem(LOCAL_PREFIX + s.sid); } catch { } }
 }
 
+/** Immediately deletes any queued remote telemetry outbox and unclean-exit markers from this browser. */
+export function clearRemoteTelemetryOutbox() {
+  try {
+    for (const k of Object.keys(localStorage)) {
+      if (k.startsWith(PREFIX) || k.startsWith(LIVE_PREFIX) || k === IID_KEY) localStorage.removeItem(k);
+    }
+  } catch { }
+}
+
+/** Coarse browser name + major version (data minimization: never transmits raw full user-agent). */
+export function normalizedBrowserLabel() {
+  const ua = navigator.userAgent || '';
+  const edg = /\bEdg(?:A|iOS)?\/(\d+)/.exec(ua);
+  if (edg) return 'Edge ' + edg[1];
+  const opr = /\bOPR\/(\d+)/.exec(ua);
+  if (opr) return 'Opera ' + opr[1];
+  const ff = /\bFirefox\/(\d+)/.exec(ua);
+  if (ff) return 'Firefox ' + ff[1];
+  const crios = /\bCriOS\/(\d+)/.exec(ua);
+  if (crios) return 'Chrome iOS ' + crios[1];
+  const ch = /\bChrome\/(\d+)/.exec(ua);
+  if (ch) return 'Chrome ' + ch[1];
+  const sf = /\bVersion\/(\d+)(?:\.\d+)*.*Safari\//.exec(ua);
+  if (sf) return 'Safari ' + sf[1];
+  return 'Other';
+}
+
+/** Coarse OS family (data minimization). */
+export function coarseOsLabel() {
+  const ua = navigator.userAgent || '';
+  const plat = navigator.platform || '';
+  if (/iPhone|iPad|iPod/i.test(ua) || (plat === 'MacIntel' && navigator.maxTouchPoints > 1)) return 'iOS';
+  if (/Android/i.test(ua)) return 'Android';
+  if (/Win/i.test(plat) || /Windows/i.test(ua)) return 'Windows';
+  if (/Mac/i.test(plat) || /Mac OS/i.test(ua)) return 'macOS';
+  if (/Linux/i.test(plat) || /Linux/i.test(ua)) return 'Linux';
+  return 'Other';
+}
+
+const ALLOWED_OPTIONS = new Set([
+  'frameSync', 'maxDrawHz', 'maxUpdateHz', 'inactiveHz', 'renderScale',
+  'workers', 'cpuCount', 'threadPoolMax', 'softHeap', 'hardHeap', 'nursery',
+  'gpu', 'lowLatency', 'iosCompat', 'msaa', 'fullscreen', 'audioLatency', 'audioHz',
+]);
+
 const MAX_BYTES = 48000; // below the browser's shared 64 KiB keepalive budget
 const encode = (x) => JSON.stringify(x);
 const size = (s) => new TextEncoder().encode(s).length;
+
 export function startTelemetry(options, build, log) {
   const keys = () => { try { return Object.keys(localStorage).filter(k => k.startsWith(PREFIX)); } catch { return []; } };
   const liveKeys = () => { try { return Object.keys(localStorage).filter(k => k.startsWith(LIVE_PREFIX)); } catch { return []; } };
-  if (!options.telemetry) {
-    try { for (const k of [...keys(), ...liveKeys(), IID_KEY]) localStorage.removeItem(k); } catch { }
-    return;
+  if (!options?.telemetry) {
+    clearRemoteTelemetryOutbox();
+    globalThis.xcTelemetryStop?.();
+    return null;
   }
+
+  let stopped = false;
+  const intervals = [];
+  const timeouts = [];
+  const cleanups = [];
   const sid = crypto.randomUUID(), key = PREFIX + sid;
-  // sessions are no longer linked to one another: no installation id is created, and an old one is forgotten.
+  // Sessions are never linked across restarts: no installation id is created, and any legacy one is removed.
   const iid = undefined;
   try { localStorage.removeItem(IID_KEY); } catch { }
   let q = 0, busy = false;
   const context = [];
   let contextDropped = 0;
   function remember(type, data = {}, at = Date.now()) {
+    if (stopped) return;
     context.push({ at, type, ...data });
     while (context.length && context[0].at < Date.now() - 10000) context.shift();
     if (context.length > 1000) { context.shift(); contextDropped++; }
@@ -45,7 +101,15 @@ export function startTelemetry(options, build, log) {
     }
     return encode(result);
   }
-  const hw = { cores: navigator.hardwareConcurrency, ram: navigator.deviceMemory, browser: navigator.userAgent, os: navigator.platform, dpr: devicePixelRatio, width: screen.width, height: screen.height };
+  const hw = {
+    cores: navigator.hardwareConcurrency,
+    ram: navigator.deviceMemory,
+    browser: normalizedBrowserLabel(),
+    os: coarseOsLabel(),
+    dpr: devicePixelRatio,
+    width: screen.width,
+    height: screen.height,
+  };
   try {
     const gl = document.createElement('canvas').getContext('webgl2', { powerPreference: options.gpu || 'high-performance' });
     const ext = gl?.getExtension('WEBGL_debug_renderer_info');
@@ -53,15 +117,12 @@ export function startTelemetry(options, build, log) {
     globalThis.xcDetectedGpu = hw.gpu || '';
     gl?.getExtension('WEBGL_lose_context')?.loseContext();
   } catch { }
-  const pageMem = { bat: null };
-  try {
-    navigator.getBattery?.().then((b) => {
-      const up = () => { pageMem.bat = { charging: b.charging ? 1 : 0, level: Math.round(b.level * 100) }; };
-      up(); b.addEventListener('chargingchange', up); b.addEventListener('levelchange', up);
-    }).catch(() => { });
-  } catch { }
-  const meta = { build, channel: location.pathname.startsWith('/dev') ? 'dev' : location.pathname.startsWith('/wasmtest') ? 'wasmtest' : 'aot', hw,
-    options: Object.fromEntries(Object.entries(options).filter(([k]) => k !== 'server')) };
+  const meta = {
+    build,
+    channel: location.pathname.startsWith('/dev') ? 'dev' : location.pathname.startsWith('/wasmtest') ? 'wasmtest' : 'aot',
+    hw,
+    options: Object.fromEntries(Object.entries(options).filter(([k]) => ALLOWED_OPTIONS.has(k))),
+  };
   let batch = { sid, iid, meta, items: [] };
   const archive = { sid, meta, started: Date.now(), items: [], dropped: 0 };
   let archiveTimer = 0;
@@ -74,8 +135,13 @@ export function startTelemetry(options, build, log) {
     } catch { /* Local history must never interrupt the game when storage is unavailable. */ }
   }
   let persistTimer = 0;
-  const persist = () => { clearTimeout(persistTimer); persistTimer = 0; try { localStorage.setItem(key, encode(batch)); } catch { } };
+  const persist = () => {
+    clearTimeout(persistTimer); persistTimer = 0;
+    if (stopped) return;
+    try { localStorage.setItem(key, encode(batch)); } catch { }
+  };
   function add(item) {
+    if (stopped) return;
     item.q = ++q; item.at ||= Date.now();
     if (size(encode(item)) > 22000) return;
     batch.items.push(item);
@@ -86,6 +152,7 @@ export function startTelemetry(options, build, log) {
     if (!persistTimer) persistTimer = setTimeout(persist, 100);
   }
   function event(n, data = {}) { remember(n, data); add({ k: 'e', n, ...data }); }
+
   // ------------------------------------------------------------------ errors, warnings and crashes
   const scrubLine = (s) => String(s)
     .replace(/https?:\/\/[^\s"')]+/g, (u) => { try { const x = new URL(u); return x.origin + x.pathname.replace(/\/\d+/g, '/#'); } catch { return '<url>'; } })
@@ -110,20 +177,17 @@ export function startTelemetry(options, build, log) {
   const categorize = (text) => FATAL.test(text) ? 'crash' : /webgl|shader|texture|framebuffer|\bGL_[A-Z]/i.test(text) ? 'graphics'
     : /audio|\bbass\b/i.test(text) ? 'audio' : /memory|heap|alloc/i.test(text) ? 'memory' : 'runtime';
 
-  // Where the player is, kept from the engine's own screen / overlay events.
   const where = { scr: 'boot', ov: '' };
   const started = Date.now();
 
-  // --- live marker (unclean exit detection)
   const liveKey = LIVE_PREFIX + sid;
   const live = { sid, started, at: started, build, scr: where.scr, ov: where.ov, hidden: +document.hidden };
   function saveLive() {
+    if (stopped) return;
     live.at = Date.now(); live.scr = where.scr; live.ov = where.ov; live.hidden = +document.hidden;
     try { const h = globalThis.xcWasmBytes?.(); if (h) live.heap = h; } catch { }
     try { localStorage.setItem(liveKey, encode(live)); } catch { }
   }
-  // Sessions that never said goodbye: frozen page, killed tab, browser or GPU process crash, power loss.
-  // A marker still refreshed by another open tab (every 5 s) is left alone.
   const previous = [], recent = [];
   for (const k of liveKeys()) {
     try {
@@ -134,24 +198,21 @@ export function startTelemetry(options, build, log) {
     } catch { try { localStorage.removeItem(k); } catch { } }
   }
 
-  // --- log blocks: consecutive error / warning lines (a stack trace, a thread dump) travel as ONE event.
-  // The block is appended to in place so that a page dying right after still has it in the outbox; it is closed by
-  // 300 ms of silence, its size limit, or a send (what was sent is never modified afterwards).
   const BLOCK_LINES = 80, BLOCK_CHARS = 9000, BLOCK_GAP = 300;
   let block = null, suppressing = false, lastLineAt = 0;
   let logCount = 0, logRepeats = 0;
   const logSeen = new Map();
-  setInterval(() => { logCount = 0; }, 10000);
+  intervals.push(setInterval(() => { logCount = 0; }, 10000));
   function closeBlock() { block = null; }
-  // A fatal line may be the last thing this page ever does: store the outbox at once (a page that freezes now still
-  // delivers it at the next launch) and hand it to the browser a moment later, once the rest of the burst is in.
   let urgentTimer = 0;
   function urgent(now = false) {
+    if (stopped) return;
     persist();
     if (now) { clearTimeout(urgentTimer); urgentTimer = 0; beacon(); }
     else if (!urgentTimer) urgentTimer = setTimeout(() => { urgentTimer = 0; persist(); beacon(); }, 60);
   }
   function onLogLine(line) {
+    if (stopped) return;
     const text = scrub(line.text);
     if (!text) return;
     const now = Date.now(), fatal = FATAL.test(text);
@@ -163,13 +224,12 @@ export function startTelemetry(options, build, log) {
       if (line.level === 'error') block.name = 'error';
       if (fatal && block.category !== 'crash') block.category = 'crash';
     } else {
-      // repeats of a known message are counted (see 'log-repeats') after the third copy; crashes always go through
       const seen = logSeen.get(text) || 0;
       suppressing = !fatal && (seen >= 3 || (!seen && logSeen.size >= 200) || logCount >= 20);
       if (logSeen.has(text) || logSeen.size < 200) logSeen.set(text, seen + 1);
       if (suppressing) { logRepeats++; block = null; return; }
       logCount++;
-      const cont = continues && block ? 1 : undefined; // same burst, previous block full or already sent
+      const cont = continues && block ? 1 : undefined;
       block = { k: 'e', n: 'log', name: line.level, category: categorize(text), scr: where.scr, ov: where.ov, lines: 1, cont, text };
       remember('log', { name: line.level, category: block.category });
       add(block);
@@ -179,16 +239,18 @@ export function startTelemetry(options, build, log) {
       urgent();
     } else if (!persistTimer) persistTimer = setTimeout(persist, 100);
   }
-  // Window histograms remain exhaustive. Detailed diagnostics are sampled separately.
+
   let nextCapture = 0, acceptedCapture = null;
   let sampledSpikes = 0, sampledCaptures = 0, engineDropped = 0;
-  setInterval(() => {
-    if (sampledSpikes || sampledCaptures || engineDropped) {
+  intervals.push(setInterval(() => {
+    if (!stopped && (sampledSpikes || sampledCaptures || engineDropped)) {
       event('diagnostics-sampled', { spikes: sampledSpikes, captures: sampledCaptures, engineDropped });
       sampledSpikes = sampledCaptures = engineDropped = 0;
     }
-  }, 30000);
-  log.on(line => {
+  }, 30000));
+
+  const unsubLog = log.on(line => {
+    if (stopped) return;
     if (line.text.startsWith('[tm] ')) {
       try {
         const item = JSON.parse(line.text.slice(5));
@@ -208,7 +270,6 @@ export function startTelemetry(options, build, log) {
             if (acceptedCapture !== null) nextCapture = now + 60000;
             else sampledCaptures++;
           }
-          // Decide once per capture so accepted captures retain every fragment.
           if (acceptedCapture === null || item.at !== acceptedCapture) return;
         }
         if (item.k === 'e' && item.n === 'screen' && item.to) { where.scr = String(item.to); saveLive(); }
@@ -216,17 +277,13 @@ export function startTelemetry(options, build, log) {
         if (item.k === 'e' && item.n !== 'flight') remember(item.n, { from: item.from, to: item.to, scr: item.scr }, item.at);
         if (item.n === 'flight' && item.part === 0) {
           const events = context.filter(e => e.at >= item.at - 2000 && e.at <= item.at + 2000);
-          // Separate chunks preserve the entire bounded context without exceeding per-item limits.
           for (let i = 0; i < events.length; i += 50)
             add({ k: 'e', n: 'flight-context', at: item.at, part: i / 50, parts: Math.ceil(events.length / 50), dropped: contextDropped, events: events.slice(i, i + 50) });
         }
         if (item.k === 'w') {
           item.js = { hidden: +document.hidden, audio: globalThis.xcAudioDebug?.(), heap: performance.memory?.usedJSHeapSize, wasm: globalThis.xcWasmBytes?.() };
-          // memory map, page side: the stored file system
-          // (IDBFS keeps every file in memory), the resource pack reads and the power source
           const fsStats = globalThis.xcFsStats?.(); if (fsStats) item.js.fs = fsStats;
           const pack = globalThis.xcResPack?.takeStats?.(); if (pack) item.js.pack = pack;
-          if (pageMem.bat) item.js.bat = pageMem.bat;
         }
         add(item);
       } catch { }
@@ -234,56 +291,86 @@ export function startTelemetry(options, build, log) {
       try { onLogLine(line); } catch { }
     }
   });
-  setInterval(() => { if (logRepeats) { event('log-repeats', { count: logRepeats }); logRepeats = 0; } }, 30000);
+  if (typeof unsubLog === 'function') cleanups.push(unsubLog);
 
-  // --- explicit crash report: the engine exited with an error, or the page caught something fatal.
-  // Carries what a stack alone does not: exit code, message, where the player was, and the last console lines
-  // (all levels, scrubbed) since the reason is often printed just before the stack.
+  intervals.push(setInterval(() => { if (!stopped && logRepeats) { event('log-repeats', { count: logRepeats }); logRepeats = 0; } }, 30000));
+
   let crashes = 0;
   globalThis.xcTelemetryCrash = (name, info = {}) => {
+    if (stopped) return;
     try {
       if (crashes++ >= 5) return;
       let tail;
       try { tail = scrubLines((log.lines || []).slice(-60).map(l => (l.level === 'log' ? '' : l.level + ': ') + l.text).join('\n'), 60, 7000); } catch { }
       closeBlock();
-      add({ k: 'e', n: 'crash', name: String(name), code: Number.isFinite(info.code) ? info.code : undefined,
+      add({
+        k: 'e', n: 'crash', name: String(name), code: Number.isFinite(info.code) ? info.code : undefined,
         text: info.text ? scrubLines(info.text, 80, 8000) : undefined, tail,
         scr: where.scr, ov: where.ov, up: Math.round((Date.now() - started) / 1000), hidden: +document.hidden,
-        heap: performance.memory?.usedJSHeapSize, booted: meta.boot ? 1 : 0 });
+        heap: performance.memory?.usedJSHeapSize, booted: meta.boot ? 1 : 0,
+      });
       live.end = 'crash'; saveLive();
       urgent(true);
       void send();
     } catch { }
   };
+
   try {
-    new PerformanceObserver(list => {
+    const ltObs = new PerformanceObserver(list => {
+      if (stopped) return;
       for (const e of list.getEntries()) event('longtask', { ms: e.duration, start: e.startTime, hidden: +document.hidden });
-    }).observe({ type: 'longtask', buffered: true });
+    });
+    ltObs.observe({ type: 'longtask', buffered: true });
+    cleanups.push(() => ltObs.disconnect());
   } catch { }
   try {
-    new PerformanceObserver(list => {
+    const resObs = new PerformanceObserver(list => {
+      if (stopped) return;
       for (const e of list.getEntries()) {
         if (e.name.includes('/api/xc/tm')) continue;
-        // duration remains consistent for cached / restricted resource timing entries.
         const duration = Math.max(0, e.duration);
         const end = performance.timeOrigin + e.startTime + duration;
         remember('network', { phase: 'start', kind: e.initiatorType }, performance.timeOrigin + e.startTime);
         remember('network', { phase: 'end', kind: e.initiatorType, ms: duration, bytes: e.transferSize }, end);
       }
-    }).observe({ type: 'resource', buffered: true });
+    });
+    resObs.observe({ type: 'resource', buffered: true });
+    cleanups.push(() => resObs.disconnect());
   } catch { }
-  document.addEventListener('webglcontextlost', () => event('context-lost'), true);
-  document.addEventListener('webglcontextrestored', () => event('context-restored'), true);
-  addEventListener('xc-boot-complete', e => { meta.boot = { ms: e.detail }; event('boot', { ms: e.detail }); });
+
+  const onCtxLost = () => event('context-lost');
+  const onCtxRestored = () => event('context-restored');
+  const onBootComplete = e => { meta.boot = { ms: e.detail }; event('boot', { ms: e.detail }); };
+  document.addEventListener('webglcontextlost', onCtxLost, true);
+  document.addEventListener('webglcontextrestored', onCtxRestored, true);
+  addEventListener('xc-boot-complete', onBootComplete);
+  cleanups.push(() => {
+    document.removeEventListener('webglcontextlost', onCtxLost, true);
+    document.removeEventListener('webglcontextrestored', onCtxRestored, true);
+    removeEventListener('xc-boot-complete', onBootComplete);
+  });
+
   const cutoff = Date.now() - 7 * 86400000;
   for (const k of keys()) {
     try { const old = JSON.parse(localStorage.getItem(k)); if (!old.items?.length || old.items.at(-1).at < cutoff) localStorage.removeItem(k); } catch { localStorage.removeItem(k); }
   }
-  // Bound disk usage across abandoned sessions.
   for (const k of keys().slice(0, -8)) localStorage.removeItem(k);
+
+  function consentStillGranted() {
+    if (stopped) return false;
+    try {
+      const raw = localStorage.getItem(LAUNCHER_KEY);
+      if (!raw) return true; // test harness or memory-only launch where options were explicitly passed
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.telemetry === false) return false;
+    } catch { }
+    return true;
+  }
+
   let sessionUntil = 0;
   async function send() {
-    if (busy) return;
+    if (stopped || busy) return;
+    if (!consentStillGranted()) { stop(); return; }
     busy = true;
     closeBlock();
     try {
@@ -292,11 +379,12 @@ export function startTelemetry(options, build, log) {
         if (!session.ok) return;
         sessionUntil = Date.now() + 50 * 60000;
       }
+      if (stopped || !consentStillGranted()) { stop(); return; }
       for (const k of new Set([key, ...keys()])) {
+        if (stopped) break;
         const raw = k === key ? batch : JSON.parse(localStorage.getItem(k) || 'null');
         const body = raw ? packet(raw) : null;
         if (!body || size(body) > MAX_BYTES) continue;
-        const sent = JSON.parse(body);
         const response = await fetch('/api/xc/tm', { method: 'POST', body, credentials: 'same-origin', headers: { 'Content-Type': 'text/plain' }, signal: AbortSignal.timeout(10000) });
         if (response.status === 401) sessionUntil = 0;
         if (!response.ok) break;
@@ -313,23 +401,20 @@ export function startTelemetry(options, build, log) {
     } catch { /* Retain until acknowledged; retry on next tick or next launch. */ }
     finally { busy = false; }
   }
-  // Beacon acceptance is not a server acknowledgement; keep the outbox (the server ignores what it already stored).
+
   function beacon() {
+    if (stopped || !consentStillGranted()) return;
     closeBlock();
     try { navigator.sendBeacon('/api/xc/tm', new Blob([packet(batch)], { type: 'text/plain' })); } catch { }
   }
-  // leaving before the window attached (iOS sessions stall there without any error): report the last console lines once
+
   let lastCheckpoint = '', stallSent = false;
   const pastAttach = new Set(['attached', 'gate-shown', 'start-click', 'gate-open']);
-  globalThis.xcTelemetryCheckpoint = name => { lastCheckpoint = name; event('boot-checkpoint', { name }); persist(); void send(); };
-  // a tab killed by the OS (iOS: "this webpage was reloaded because a problem occurred") never reaches pagehide:
-  // until the window attaches, keep the console tail and the wasm heap size in the live marker for the next launch
-  // written at every line (a few dozen during boot): the kill can come within milliseconds of the last one
-  // iOS also kills tabs a few seconds AFTER the window attached (memory spike while the first screen loads):
-  // keep the tail for 20 s past attach, the heap size stays in the marker for the whole session
+  globalThis.xcTelemetryCheckpoint = name => { if (stopped) return; lastCheckpoint = name; event('boot-checkpoint', { name }); persist(); void send(); };
+
   let tailCleared = false, attachedAt = 0;
-  log.on(() => {
-    if (tailCleared) return;
+  const unsubTail = log.on(() => {
+    if (stopped || tailCleared) return;
     if (pastAttach.has(lastCheckpoint)) {
       attachedAt ||= Date.now();
       if (Date.now() - attachedAt > 20000) { tailCleared = true; delete live.tail; delete live.cp; saveLive(); return; }
@@ -338,17 +423,23 @@ export function startTelemetry(options, build, log) {
     live.heap = globalThis.xcWasmBytes?.(); live.cp = lastCheckpoint;
     saveLive();
   });
-  // the first minute after the window attaches is where iOS kills tabs for memory: sample the wasm heap every 2 s
-  // and send it right away, so the last sample before a kill reaches the server
+  if (typeof unsubTail === 'function') cleanups.push(unsubTail);
+
   let memSamples = 0;
   const memTimer = setInterval(() => {
+    if (stopped) { clearInterval(memTimer); return; }
     if (!pastAttach.has(lastCheckpoint)) return;
     if (++memSamples > 30) { clearInterval(memTimer); return; }
-    event('mem', { heap: globalThis.xcWasmBytes?.(), js: performance.memory?.usedJSHeapSize, scr: where.scr,
-      up: Math.round((Date.now() - started) / 1000) });
+    event('mem', {
+      heap: globalThis.xcWasmBytes?.(), js: performance.memory?.usedJSHeapSize, scr: where.scr,
+      up: Math.round((Date.now() - started) / 1000),
+    });
     void send();
   }, 2000);
+  intervals.push(memTimer);
+
   function leaving(e) {
+    if (stopped || !consentStillGranted()) return;
     if (lastCheckpoint && !pastAttach.has(lastCheckpoint) && !stallSent) {
       stallSent = true;
       let tail;
@@ -363,30 +454,60 @@ export function startTelemetry(options, build, log) {
     persistArchive();
     beacon();
   }
-  document.addEventListener('visibilitychange', () => { if (document.hidden) leaving(); else { saveLive(); send(); } });
+  const onVis = () => { if (stopped) return; if (document.hidden) leaving(); else { saveLive(); send(); } };
+  const onPageShow = (e) => { if (!stopped && e.persisted && live.end === 'pagehide') { delete live.end; saveLive(); } };
+  const onStorage = (e) => {
+    if (e.key === LAUNCHER_KEY) {
+      try {
+        const parsed = JSON.parse(e.newValue || '{}');
+        if (parsed.telemetry === false) stop();
+      } catch { }
+    }
+  };
+  document.addEventListener('visibilitychange', onVis);
   addEventListener('pagehide', leaving);
-  // back from the back/forward cache: the session goes on
-  addEventListener('pageshow', (e) => { if (e.persisted && live.end === 'pagehide') { delete live.end; saveLive(); } });
+  addEventListener('pageshow', onPageShow);
   addEventListener('online', send);
+  addEventListener('storage', onStorage);
+  cleanups.push(() => {
+    document.removeEventListener('visibilitychange', onVis);
+    removeEventListener('pagehide', leaving);
+    removeEventListener('pageshow', onPageShow);
+    removeEventListener('online', send);
+    removeEventListener('storage', onStorage);
+  });
+
+  function stop() {
+    if (stopped) return;
+    stopped = true;
+    clearTimeout(persistTimer); clearTimeout(archiveTimer); clearTimeout(urgentTimer);
+    for (const id of intervals) clearInterval(id);
+    for (const id of timeouts) clearTimeout(id);
+    for (const fn of cleanups) { try { fn(); } catch { } }
+    batch.items = [];
+    clearRemoteTelemetryOutbox();
+  }
+  globalThis.xcTelemetryStop = stop;
+
   saveLive();
-  setInterval(saveLive, 5000);
+  intervals.push(setInterval(saveLive, 5000));
   event('start');
   const reportUnclean = old =>
-    event('unclean-exit', { name: old.scr || 'unknown', ov: old.ov || '', prev: old.sid, build: old.build,
+    event('unclean-exit', {
+      name: old.scr || 'unknown', ov: old.ov || '', prev: old.sid, build: old.build,
       up: Math.round((old.at - old.started) / 1000), ago: Math.round((Date.now() - old.at) / 1000),
-      hidden: old.hidden ? 1 : 0, fatal: old.fatal, cp: old.cp, heap: old.heap, tail: old.tail });
+      hidden: old.hidden ? 1 : 0, fatal: old.fatal, cp: old.cp, heap: old.heap, tail: old.tail,
+    });
   for (const old of previous.slice(-4)) reportUnclean(old);
-  // a marker under 20 s old may be another open tab, or a tab the OS just killed and reloaded (iOS reloads in ~2 s):
-  // look again once another tab would have refreshed it, and report it if it did not move
-  // a marker already older than one refresh period cannot belong to a live tab: report it now, the reloaded
-  // page may itself be killed before the timer below fires
+
   for (let i = recent.length - 1; i >= 0; i--) {
     const [k, at] = recent[i];
     if (Date.now() - at <= 5600) continue;
     recent.splice(i, 1);
     try { const old = JSON.parse(localStorage.getItem(k)); localStorage.removeItem(k); if (old) reportUnclean(old); } catch { }
   }
-  if (recent.length) setTimeout(() => {
+  if (recent.length) timeouts.push(setTimeout(() => {
+    if (stopped) return;
     for (const [k, at] of recent) {
       try {
         const old = JSON.parse(localStorage.getItem(k));
@@ -396,7 +517,8 @@ export function startTelemetry(options, build, log) {
       } catch { }
     }
     void send();
-  }, 6500); // live tabs refresh their marker every 5 s; a crashed boot on iOS dies again within ~11 s
-  setInterval(send, 2000);
+  }, 6500));
+  intervals.push(setInterval(send, 2000));
   send();
+  return { stop };
 }

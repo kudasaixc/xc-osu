@@ -64,7 +64,9 @@ builder.Services.AddSingleton<Medals>();
 builder.Services.AddSingleton<MapPool>();
 builder.Services.AddSingleton<Matchmaking>();
 builder.Services.AddSingleton<DailyChallenge>();
+builder.Services.AddSingleton(TelemetryOptions.Load(builder.Configuration));
 builder.Services.AddSingleton<Telemetry>();
+builder.Services.AddSingleton<TelemetryAggregation>();
 builder.Services.AddHostedService<Maintenance>();
 ReplayVerification.Configure(builder.Configuration);
 builder.Services.AddHostedService<ReplayVerification>();
@@ -168,11 +170,13 @@ app.Use(async (ctx, next) =>
 
 app.MapGet("/api/xc/health", () => Results.Ok(new { name = "xc-osu! server", by = "xc softworks (kudasaixc)", ok = true }));
 
-// Anonymous telemetry uses a short-lived browser session and bounded ingestion.
+// Anonymous opt-in telemetry uses a short-lived browser session and bounded ingestion.
 _ = app.Services.GetRequiredService<Telemetry>();
+_ = app.Services.GetRequiredService<TelemetryAggregation>();
 app.MapGet("/api/xc/tm/session", TelemetrySession.Issue);
 app.MapPost("/api/xc/tm", async (HttpRequest req, Telemetry telemetry) =>
 {
+    req.HttpContext.Response.Headers.CacheControl = "no-store";
     if (!TelemetrySession.Valid(req)) return Results.Unauthorized();
     if (req.ContentLength > Telemetry.MAX_BODY_BYTES) return Results.StatusCode(413);
 
@@ -182,11 +186,12 @@ app.MapPost("/api/xc/tm", async (HttpRequest req, Telemetry telemetry) =>
     int read = await reader.ReadBlockAsync(buffer, 0, buffer.Length);
     if (read > Telemetry.MAX_BODY_BYTES) return Results.StatusCode(413);
 
-    long? seq;
-    try { seq = await telemetry.IngestAsync(new string(buffer, 0, read), req.HttpContext.RequestAborted); }
+    Telemetry.IngestResult result;
+    try { result = await telemetry.IngestAsync(new string(buffer, 0, read), ClientAddress.Key(req.HttpContext), req.HttpContext.RequestAborted); }
     catch (Exception e) when (e is Newtonsoft.Json.JsonException or FormatException or InvalidCastException or ArgumentException or OverflowException)
     { return Results.BadRequest(); }
-    return seq == null ? Results.StatusCode(400) : Results.Json(new { seq });
+    if (result.StatusCode == 429) return Results.StatusCode(429);
+    return result.Seq == null ? Results.StatusCode(result.StatusCode) : Results.Json(new { seq = result.Seq });
 });
 
 Endpoints.Map(app);
