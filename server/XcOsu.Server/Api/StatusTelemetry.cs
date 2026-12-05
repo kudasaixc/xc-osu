@@ -63,6 +63,14 @@ public static class StatusTelemetry
                 Json.Ok(agg.GetPublicCommunityPerformance(workload, dimension)));
         });
 
+        app.MapPost("/api/xc/clear-engine-cache", (HttpContext ctx) =>
+        {
+            if (!BrowserSession.SameOrigin(ctx.Request)) return Results.StatusCode(403);
+            ctx.Response.Headers.CacheControl = "no-store";
+            ctx.Response.Headers["Clear-Site-Data"] = "\"cache\"";
+            return Results.NoContent();
+        });
+
         // ---------------------------------------------------------------- Layer C: Private Administrative Telemetry APIs
 
         var admin = app.MapGroup("/api/xc/admin/telemetry").AddEndpointFilter(async (efiCtx, next) =>

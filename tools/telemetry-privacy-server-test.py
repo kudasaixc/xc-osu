@@ -265,6 +265,18 @@ try:
                 assert st == 200 and coh_rep['total'] >= 1
                 print('PASS 7: Private Layer C admin telemetry endpoints return full diagnostics')
 
+                # 8. Verify Clear-Site-Data engine cache wipe endpoint (same-origin 204, cross-origin 403)
+                st_no, _, _ = req('/api/xc/clear-engine-cache', method='POST')
+                assert st_no == 403, f'Expected 403 without Origin, got {st_no}'
+                st_bad, _, _ = req('/api/xc/clear-engine-cache', headers={'Origin': 'https://evil.example'}, method='POST')
+                assert st_bad == 403, f'Expected 403 for foreign Origin, got {st_bad}'
+                st_ok, hdrs_ok, _ = req('/api/xc/clear-engine-cache', headers={'Origin': BASE}, method='POST')
+                hdrs_l = {k.lower(): v for k, v in hdrs_ok.items()}
+                assert st_ok == 204, f'Expected 204 for same-origin clear-engine-cache, got {st_ok}'
+                assert hdrs_l.get('clear-site-data') == '"cache"', f'Unexpected Clear-Site-Data header: {hdrs_l}'
+                assert 'no-store' in hdrs_l.get('cache-control', ''), f'Expected no-store Cache-Control: {hdrs_l}'
+                print('PASS 8: Clear-Site-Data: "cache" endpoint enforces same-origin & no-store')
+
                 conn.close()
                 print('ALL BACKEND TELEMETRY PRIVACY & SECURITY TESTS PASSED!')
             finally:

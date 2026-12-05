@@ -263,7 +263,7 @@ export class Launcher {
               <input type="file" id="ln-import-file" accept=".xcbak" hidden>
             </div>
             <p class="backup-status" id="ln-backup-status" role="status" hidden></p>
-            <div class="data-row"><button type="button" class="btn" id="ln-reset">${t('opt.reset')}</button><button type="button" class="btn danger" id="ln-wipe" title="${esc(t('wipe.hint'))}">${t('wipe.btn')}</button></div>
+            <div class="data-row"><button type="button" class="btn" id="ln-reset">${t('opt.reset')}</button><button type="button" class="btn warn" id="ln-wipe-engine" title="${esc(t('wipe.engine.hint'))}">${t('wipe.engine.btn')}</button><button type="button" class="btn danger" id="ln-wipe" title="${esc(t('wipe.hint'))}">${t('wipe.btn')}</button></div>
             <div class="cmd"><h2>${t('cmd')}</h2><code id="ln-cmd"></code></div>
           </details>
         </section>
@@ -292,6 +292,7 @@ export class Launcher {
     };
     this.root.querySelector('#ln-play').onclick = () => this.launch();
     this.root.querySelector('#ln-reset').onclick = () => { const keep = { lang: this.o.lang }; this.o = { ...defaults(), ...keep }; clearRemoteTelemetryOutbox(); this.changed(true); this.statusCtrl?.renderPrivacy(); };
+    this.root.querySelector('#ln-wipe-engine').onclick = () => this.wipeEngineData();
     this.root.querySelector('#ln-wipe').onclick = () => this.wipeStorage();
     this.root.querySelector('#ln-export').onclick = () => this.exportData();
     this.root.querySelector('#ln-import').onclick = () => this.root.querySelector('#ln-import-file').click();
@@ -299,6 +300,46 @@ export class Launcher {
     this.show(this.tab);
     this.startBackground();
     this.loadArt();
+  }
+
+  // Clears cached WebAssembly (.wasm), resource pack and .NET runtime engine files in this browser
+  // (Cache Storage + same-origin HTTP/code cache via Clear-Site-Data + one-shot reload with cache:'reload'),
+  // without touching persistent game data (IndexedDB /xc, OPFS beatmaps/skins/scores, login) or launcher options.
+  async wipeEngineData() {
+    if (this.busy || this.launched) return;
+    const t = this.t, btn = this.root.querySelector('#ln-wipe-engine');
+    if (!confirm(t('wipe.engine.confirm'))) return;
+    this.busy = true;
+    for (const id of ['#ln-export', '#ln-import', '#ln-wipe-engine', '#ln-wipe', '#ln-play']) {
+      const b = this.root.querySelector(id);
+      if (b) b.disabled = true;
+    }
+    if (btn) btn.textContent = t('wipe.engine.busy');
+    globalThis.xcWipingEngine = true;
+    if (typeof caches !== 'undefined') {
+      try {
+        const names = await caches.keys();
+        const engineRe = /^(?:xc-respack|xc-big-assets|dotnet-resources|blazor-resources)/i;
+        await Promise.all(names.map(async (name) => {
+          if (engineRe.test(name)) {
+            await caches.delete(name);
+            return;
+          }
+          try {
+            const c = await caches.open(name);
+            const keys = await c.keys();
+            const engineKeys = keys.filter((req) => /\/_framework\/|\.(?:wasm|xcpack)(?:$|\?)/i.test(req.url));
+            if (engineKeys.length && engineKeys.length === keys.length) await caches.delete(name);
+            else await Promise.all(engineKeys.map((req) => c.delete(req)));
+          } catch { }
+        }));
+      } catch { }
+    }
+    try {
+      await fetch('/api/xc/clear-engine-cache', { method: 'POST', credentials: 'same-origin', cache: 'no-store' });
+    } catch { }
+    try { sessionStorage.setItem('xc.reloadEngine', '1'); } catch { }
+    location.reload();
   }
 
   // Erases the game's persistent storage (the IDBFS mount = IndexedDB, holding realm, beatmaps, skins, settings,
@@ -325,7 +366,7 @@ export class Launcher {
 
   // ----------------------------------------------------------------- backup (js/xc-backup.js, the .xcbak format)
   backupBusy(busy, text, error) {
-    for (const id of ['#ln-export', '#ln-import', '#ln-wipe', '#ln-play']) { const b = this.root.querySelector(id); if (b && !(id === '#ln-play' && this.blocked)) b.disabled = busy; }
+    for (const id of ['#ln-export', '#ln-import', '#ln-wipe-engine', '#ln-wipe', '#ln-play']) { const b = this.root.querySelector(id); if (b && !(id === '#ln-play' && this.blocked)) b.disabled = busy; }
     this.busy = busy;
     const s = this.root.querySelector('#ln-backup-status');
     if (s) { s.hidden = !text; s.textContent = text || ''; s.classList.toggle('err', !!error); }

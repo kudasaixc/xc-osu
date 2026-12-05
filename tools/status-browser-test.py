@@ -12,7 +12,7 @@ BENCH_FILE = ROOT / 'server/XcOsu.Server/Content/official-benchmarks.json'
 CHROME = '/home/admin/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome'
 SHOT_DIR = pathlib.Path(os.environ.get('XC_SHOT_DIR', '/home/admin/.gemini/antigravity-cli/brain/299186ef-cc48-4e86-bf30-02ca0021a928'))
 
-server_state = {'fail_community': False, 'tm_requests': []}
+server_state = {'fail_community': False, 'tm_requests': [], 'clear_cache_calls': 0}
 
 
 class TestHandler(http.server.SimpleHTTPRequestHandler):
@@ -87,6 +87,13 @@ class TestHandler(http.server.SimpleHTTPRequestHandler):
         super().do_GET()
 
     def do_POST(self):
+        if self.path.startswith('/api/xc/clear-engine-cache'):
+            server_state['clear_cache_calls'] += 1
+            self.send_response(204)
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Clear-Site-Data', '"cache"')
+            self.end_headers()
+            return
         if self.path.startswith('/api/xc/tm'):
             ln = int(self.headers.get('Content-Length') or 0)
             body = self.rfile.read(ln) if ln else b''
@@ -330,6 +337,76 @@ with tempfile.TemporaryDirectory(prefix='xc-chrome-test-', ignore_cleanup_errors
         shot4 = cdp.send('Page.captureScreenshot', {'format': 'png'})
         (SHOT_DIR / 'status-mobile-overview.png').write_bytes(base64.b64decode(shot4['data']))
         print('PASS 6: Responsive mobile (390x844) verified with zero overflow + screenshots captured')
+
+        # Test Wipe engine data button: clears WASM/engine Cache Storage + calls Clear-Site-Data + sets reload flag while keeping game data & options
+        cdp.send('Emulation.clearDeviceMetricsOverride')
+        seed_res = cdp.eval("""(async () => {
+            const put = async (name, url, body) => { const c = await caches.open(name); await c.put(url, new Response(body)); };
+            await put('xc-respack-v1', '/_framework/osu.Game.Resources.test.xcpack', 'XCRP');
+            await put('xc-big-assets-v1', '/_framework/osu.Game.Resources.test.wasm', 'wasm');
+            await put('dotnet-resources/', '/_framework/interp_pgo', 'pgo');
+            await put('misc-cache', '/_framework/extra.wasm', 'wasm');
+            await put('misc-cache', '/other/keep.txt', 'keep');
+            await new Promise((res, rej) => {
+                const r = indexedDB.open('/xc', 21);
+                r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains('FILE_DATA')) r.result.createObjectStore('FILE_DATA'); };
+                r.onsuccess = () => {
+                    const db = r.result, tx = db.transaction('FILE_DATA', 'readwrite');
+                    tx.objectStore('FILE_DATA').put({ keep: true }, '/xc/keep');
+                    tx.oncomplete = () => { db.close(); res(); };
+                    tx.onerror = () => rej(tx.error);
+                };
+                r.onerror = () => rej(r.error);
+            });
+            document.querySelector('#tab-options').click();
+            document.querySelector('#ln-data').open = true;
+            // First test Cancel: nothing should be deleted
+            window.confirm = () => false;
+            document.querySelector('#ln-wipe-engine').click();
+            await new Promise(r => setTimeout(r, 150));
+            const afterCancel = await caches.keys();
+            return { btnText: document.querySelector('#ln-wipe-engine')?.textContent, afterCancel };
+        })()""")
+        assert seed_res['btnText'] == 'Wipe engine data', seed_res
+        assert set(['xc-respack-v1', 'xc-big-assets-v1', 'dotnet-resources/', 'misc-cache']).issubset(set(seed_res['afterCancel'])), seed_res
+        assert server_state['clear_cache_calls'] == 0
+
+        # Now accept confirmation: triggers wipe + Clear-Site-Data + location.reload()
+        cdp.eval("window.confirm = () => true; document.querySelector('#ln-wipe-engine').click();")
+        time.sleep(2.0)
+        after_wipe = cdp.eval("""(async () => {
+            const names = await caches.keys();
+            let miscUrls = [];
+            if (names.includes('misc-cache')) {
+                const c = await caches.open('misc-cache');
+                miscUrls = (await c.keys()).map(r => new URL(r.url).pathname);
+            }
+            const idbKept = await new Promise((res) => {
+                const r = indexedDB.open('/xc', 21);
+                r.onsuccess = () => {
+                    const db = r.result, tx = db.transaction('FILE_DATA', 'readonly');
+                    const g = tx.objectStore('FILE_DATA').get('/xc/keep');
+                    g.onsuccess = () => { db.close(); res(!!g.result?.keep); };
+                    g.onerror = () => { db.close(); res(false); };
+                };
+                r.onerror = () => res(false);
+            });
+            const optsKept = !!localStorage.getItem('xc.launcher.v1');
+            const reloadFlagLeft = sessionStorage.getItem('xc.reloadEngine');
+            const { xcLog } = await import('./js/xc-log.js');
+            const loggedForceReload = xcLog.lines.some(l => l.text.includes('engine cache wiped'));
+            return { names, miscUrls, idbKept, optsKept, reloadFlagLeft, loggedForceReload };
+        })()""")
+        assert server_state['clear_cache_calls'] == 1, server_state
+        for gone in ('xc-respack-v1', 'xc-big-assets-v1', 'dotnet-resources/'):
+            assert gone not in after_wipe['names'], f'{gone} survived wipe: {after_wipe}'
+        assert '/_framework/extra.wasm' not in after_wipe['miscUrls'], after_wipe
+        assert '/other/keep.txt' in after_wipe['miscUrls'], after_wipe
+        assert after_wipe['idbKept'] is True, f'IndexedDB game data was wiped unexpectedly! {after_wipe}'
+        assert after_wipe['optsKept'] is True, f'Launcher options were wiped unexpectedly! {after_wipe}'
+        assert after_wipe['reloadFlagLeft'] is None, f'xc.reloadEngine not consumed on reload: {after_wipe}'
+        assert after_wipe['loggedForceReload'] is True, f'main.js did not log forced engine reload: {after_wipe}'
+        print('PASS 7: Wipe engine data clears all WASM/engine caches, calls Clear-Site-Data, forces reload, and keeps game data & options')
 
         cdp.close()
     finally:

@@ -64,6 +64,17 @@ if (typeof PerformanceObserver !== 'undefined') {
   }).observe({ type: 'resource', buffered: true });
 }
 
+// One-shot forced network reload of engine WASM & resource assets triggered by "Wipe engine data".
+let forceReloadEngine = false;
+try {
+  if (sessionStorage.getItem('xc.reloadEngine') === '1') {
+    forceReloadEngine = true;
+    sessionStorage.removeItem('xc.reloadEngine');
+    say('engine cache wiped — forcing fresh network download of WASM and engine assets');
+  }
+} catch { }
+const fetchCache = forceReloadEngine ? { cache: 'reload' } : {};
+
 // The browser HTTP cache refuses entries above a fraction of its total size, so the 110 MB+ resources
 // assembly was downloaded again on every visit. Keep it in Cache Storage instead (file names are
 // content-fingerprinted, so a new build simply misses and replaces the old entry).
@@ -71,12 +82,12 @@ const BIG_ASSET = /^osu\.Game\.Resources\./;
 const BIG_CACHE = 'xc-big-assets-v1';
 // The CDN copy is tried first; anything going wrong there (blocked domain, missing file, bad content)
 // falls back to the same file on the site. Workers and dotnet.js always stay same-origin.
-const originFetch = (uri, integrity) => fetch(uri, { credentials: 'same-origin', ...(integrity ? { integrity } : {}) });
+const originFetch = (uri, integrity) => fetch(uri, { credentials: 'same-origin', ...fetchCache, ...(integrity ? { integrity } : {}) });
 async function engineFetch(uri, integrity) {
   if (!cdnBase) return originFetch(uri, integrity);
   const cdn = cdnBase + '_framework/' + new URL(uri, document.baseURI).pathname.split('/').pop();
   try {
-    const res = await fetch(cdn, { mode: 'cors', credentials: 'omit', ...(integrity ? { integrity } : {}) });
+    const res = await fetch(cdn, { mode: 'cors', credentials: 'omit', ...fetchCache, ...(integrity ? { integrity } : {}) });
     if (res.ok) return res;
     console.warn('[launch] cdn answered ' + res.status + ' for ' + cdn + ', using the site copy');
   } catch (e) {
@@ -101,10 +112,11 @@ async function bigAsset(uri) {
     if (hit) { console.log('[launch] resources assembly taken from the offline copy'); return hit; }
   } catch { cache = null; }
   const res = await engineFetch(new URL(uri, document.baseURI).href);
-  if (!cache || !res.ok || res.status !== 200) return res;
+  if (!cache || !res.ok || res.status !== 200 || globalThis.xcWipingEngine) return res;
   const t0 = performance.now();
   try {
     await cache.put(url, res);
+    if (globalThis.xcWipingEngine) { try { await cache.delete(url); } catch { } return engineFetch(new URL(uri, document.baseURI).href); }
     const kept = await cache.match(url);
     if (!kept) throw new Error('not found after put');
     console.log(`[launch] resources assembly downloaded and kept offline in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
@@ -124,7 +136,9 @@ const builder = dotnet
   .withConfig({ pthreadPoolInitialSize: options.workers, pthreadPoolUnusedSize: Math.min(4, options.workers) })
   .withResourceLoader((type, name, defaultUri, integrity) => {
     if (BIG_ASSET.test(name)) return bigAsset(defaultUri);
-    return cdnBase && /\.wasm(\?|$)/.test(defaultUri) ? engineFetch(defaultUri, integrity) : defaultUri;
+    if (cdnBase && /\.wasm(\?|$)/.test(defaultUri)) return engineFetch(defaultUri, integrity);
+    if (forceReloadEngine && type !== 'dotnetjs' && type !== 'manifest') return originFetch(defaultUri, integrity);
+    return defaultUri;
   })
   .withModuleConfig({ onDownloadResourceProgress: (loaded, total) => { dl.loaded = loaded + (packDone ? 1 : 0); dl.total = total + (resPack ? 1 : 0); emit(); } });
 

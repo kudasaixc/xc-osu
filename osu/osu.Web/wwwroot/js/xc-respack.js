@@ -70,9 +70,10 @@ export function openResPack(manifest, opts = {}) {
     if (!blob) {
       const res = await fetchFile(local);
       if (!res.ok) throw new Error(`resource pack: HTTP ${res.status}`);
-      if (cache) {
+      if (cache && !globalThis.xcWipingEngine) {
         try {
           await cache.put(url, counted(res));
+          if (globalThis.xcWipingEngine) { try { await cache.delete(url); } catch { } return false; }
           const kept = await cache.match(url);
           const b = kept && await kept.blob();
           if (!(await valid(b))) throw new Error('kept copy is incomplete');
