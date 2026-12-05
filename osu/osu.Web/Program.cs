@@ -26,11 +26,16 @@ namespace osu.Web
             // handler for every thrown exception (before the runtime looks for the catch) creates the context first.
             AppDomain.CurrentDomain.FirstChanceException += ensureInterpreterContext;
 
-            // ImageSharp keeps a pool of unmanaged buffers (texture uploads, screenshots, zip reads) that never
-            // shrinks inside wasm linear memory. Its default size scales with the 2 GB address space, which on
-            // iOS is enough to push Safari past its per-tab memory limit right after the host attaches.
+            // ImageSharp keeps a managed pool of buffers (fallback decoders, screenshots, zip reads) that never shrinks
+            // inside wasm linear memory. Keep 16 MB on iOS Safari (tight ~1 GB Jetsam cap), and 64 MB on desktop so
+            // allocations don't constantly spill onto Mono's LOS and trigger major GCs.
+            bool iosCompat = Environment.GetEnvironmentVariable("XC_IOS_COMPAT") == "1";
+            int poolMb = iosCompat ? 16 : 64;
+            if (int.TryParse(Environment.GetEnvironmentVariable("XC_POOL_MB"), out int customPool) && customPool >= 8 && customPool <= 256)
+                poolMb = customPool;
+
             SixLabors.ImageSharp.Configuration.Default.MemoryAllocator = SixLabors.ImageSharp.Memory.MemoryAllocator.Create(
-                new SixLabors.ImageSharp.Memory.MemoryAllocatorOptions { MaximumPoolSizeMegabytes = 16 });
+                new SixLabors.ImageSharp.Memory.MemoryAllocatorOptions { MaximumPoolSizeMegabytes = poolMb });
 
             // Main runs on the .NET deputy thread; the game host (input thread) gets its own pthread so that
             // blocking waits never touch the browser UI thread.

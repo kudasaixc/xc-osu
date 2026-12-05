@@ -74,5 +74,17 @@ if [ "${XC_RESPACK:-1}" != "0" ]; then
 fi
 # drop superseded fingerprinted files from earlier publishes (they are never referenced again, only re-uploaded)
 python3 "$ROOT/tools/prune-framework.py" "$OUT/wwwroot" || true
+# instrument dotnet.native.worker.*.mjs so worker crashes broadcast ex.stack before __emscripten_thread_crashed()
+python3 - "$OUT/wwwroot/_framework" <<'PY'
+import glob, pathlib, sys
+needle = 'catch(ex){Module["__emscripten_thread_crashed"]?.();throw ex}'
+repl = 'catch(ex){try{const c=new BroadcastChannel("xc-worker-err");c.postMessage({message:String(ex?.message||ex),stack:String(ex?.stack||""),pthread:Module["_pthread_self"]?.()|0});c.close()}catch{}Module["__emscripten_thread_crashed"]?.();throw ex}'
+for f in glob.glob(sys.argv[1] + '/dotnet.native.worker*.mjs'):
+    p = pathlib.Path(f)
+    s = p.read_text()
+    if needle in s:
+        p.write_text(s.replace(needle, repl, 1))
+        print('aotpub: instrumented worker crash stack in', p.name)
+PY
 python3 "$ROOT/tools/stamp.py" "$OUT/wwwroot"
 echo "aotpub done in $(( $(date +%s) - start ))s"

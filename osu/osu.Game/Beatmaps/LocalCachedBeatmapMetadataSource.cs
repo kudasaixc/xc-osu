@@ -7,6 +7,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Threading.Tasks;
 using Microsoft.Data.Sqlite;
+using osu.Framework;
 using osu.Framework.Development;
 using osu.Framework.IO.Network;
 using osu.Framework.Logging;
@@ -32,6 +33,17 @@ namespace osu.Game.Beatmaps
 
         public LocalCachedBeatmapMetadataSource(Storage storage)
         {
+            this.storage = storage;
+
+            if (RuntimeInfo.IsBrowser)
+            {
+                // xc-osu!: online.db (86 MB) stays resident in IDBFS RAM and spikes memory during iOS boot.
+                // Online lookups fall back to APIBeatmapMetadataSource against the xc-osu server.
+                try { storage.Delete(cache_database_name); } catch { }
+                try { storage.Delete(cache_database_name + ".bz2"); } catch { }
+                return;
+            }
+
             try
             {
                 // required to initialise native SQLite libraries on some platforms.
@@ -43,16 +55,14 @@ namespace osu.Game.Beatmaps
                 // may fail if platform not supported.
             }
 
-            this.storage = storage;
-
             if (shouldFetchCache())
                 FetchCache();
         }
 
         private bool shouldFetchCache()
         {
-            // avoid downloading / using cache for unit tests.
-            if (DebugUtils.IsNUnitRunning)
+            // avoid downloading / using cache for unit tests or browser builds.
+            if (DebugUtils.IsNUnitRunning || RuntimeInfo.IsBrowser)
                 return false;
 
             if (!storage.Exists(cache_database_name))
@@ -74,8 +84,9 @@ namespace osu.Game.Beatmaps
         }
 
         public bool Available =>
+            !RuntimeInfo.IsBrowser
             // no download in progress.
-            cacheDownloadRequest == null
+            && cacheDownloadRequest == null
             // cached database exists on disk.
             && storage.Exists(cache_database_name);
 
@@ -172,7 +183,7 @@ namespace osu.Game.Beatmaps
         {
             // This is guarded in the local call, but also included as a safety
             // for any incorrect public usage.
-            if (DebugUtils.IsNUnitRunning)
+            if (DebugUtils.IsNUnitRunning || RuntimeInfo.IsBrowser)
                 return Task.CompletedTask;
 
             bool isRefetch = storage.Exists(cache_database_name);

@@ -919,7 +919,30 @@ namespace osu.Framework.Graphics.Containers
 
             UpdateAfterChildrenLife();
 
-            if (TypePerformanceMonitor.Active)
+            if (AllocProbeSampling)
+            {
+                for (int i = 0; i < aliveInternalChildren.Count; ++i)
+                {
+                    Drawable c = aliveInternalChildren[i];
+                    long b0 = GC.GetAllocatedBytesForCurrentThread();
+                    long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                    long prevChildBytes = AllocProbeChildBytes;
+                    long prevChildTicks = AllocProbeChildTicks;
+                    AllocProbeChildBytes = 0;
+                    AllocProbeChildTicks = 0;
+
+                    updateChild(c);
+
+                    long dt = System.Diagnostics.Stopwatch.GetTimestamp() - t0;
+                    long db = GC.GetAllocatedBytesForCurrentThread() - b0;
+                    long selfB = db - AllocProbeChildBytes;
+                    long selfT = dt - AllocProbeChildTicks;
+                    AllocProbeChildBytes = prevChildBytes + db;
+                    AllocProbeChildTicks = prevChildTicks + dt;
+                    AllocProbeRecord?.Invoke(c.GetType(), selfB, selfT, db, dt);
+                }
+            }
+            else if (TypePerformanceMonitor.Active)
             {
                 for (int i = 0; i < aliveInternalChildren.Count; ++i)
                 {
@@ -948,6 +971,14 @@ namespace osu.Framework.Graphics.Containers
             UpdateAfterAutoSize();
             return true;
         }
+
+        [ThreadStatic]
+        internal static bool AllocProbeSampling;
+        [ThreadStatic]
+        internal static long AllocProbeChildBytes;
+        [ThreadStatic]
+        internal static long AllocProbeChildTicks;
+        internal static Action<Type, long, long, long, long>? AllocProbeRecord;
 
         private void updateChild(Drawable c)
         {

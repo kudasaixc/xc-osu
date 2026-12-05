@@ -118,7 +118,7 @@ namespace osu.Framework.Platform
         /// <param name="path">The path of the file to create or overwrite.</param>
         /// <returns>A stream associated with the requested path. Will only exist at the specified location after the stream is disposed.</returns>
         [Pure]
-        public Stream CreateFileSafely(string path)
+        public virtual Stream CreateFileSafely(string path)
         {
             string temporaryPath = Path.Combine(Path.GetDirectoryName(path).AsNonNull(), $"_{Path.GetFileName(path)}_{Guid.NewGuid()}");
 

@@ -144,6 +144,19 @@ namespace osu.Framework.Platform.Web
         private const int op_draw_elements = 25;
         private const int op_uniform_block_binding = 26;
         private const int op_buffer_data_null = 27;
+        private const int op_bind_renderbuffer = 28;
+        private const int op_renderbuffer_storage = 29;
+        private const int op_invalidate_framebuffer_1 = 30;
+        private const int op_tex_parameter_i = 31;
+        private const int op_pixel_store_i = 32;
+        private const int op_uniform_1i = 33;
+        private const int op_uniform_1f = 34;
+        private const int op_uniform_2f = 35;
+        private const int op_uniform_3f = 36;
+        private const int op_uniform_4f = 37;
+        private const int op_uniform_mat2 = 38;
+        private const int op_uniform_mat3 = 39;
+        private const int op_uniform_mat4 = 40;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void FlushCommands()
@@ -258,6 +271,24 @@ namespace osu.Framework.Platform.Web
             cmdPos = p + 5;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void enqueueUniformMatrix(int op, int loc, bool transpose, void* src, int bytes)
+        {
+            if (dataPos + bytes > data_cap || cmdPos + 4 > cmd_cap)
+                flushSlow();
+
+            int dOff = dataPos;
+            System.Buffer.MemoryCopy(src, dataBuf + dOff, data_cap - dOff, bytes);
+            dataPos = (dOff + bytes + 3) & ~3;
+
+            int p = cmdPos;
+            cmdBuf[p] = op;
+            cmdBuf[p + 1] = loc;
+            cmdBuf[p + 2] = b(transpose);
+            cmdBuf[p + 3] = dOff;
+            cmdPos = p + 4;
+        }
+
         #endregion
 
         private static byte b(bool v) => v ? (byte)1 : (byte)0;
@@ -309,8 +340,8 @@ namespace osu.Framework.Platform.Web
 
         public static void BindRenderbuffer(RenderbufferTarget target, int rb)
         {
-            FlushCommands();
-            glBindRenderbuffer((int)target, rb);
+            if (batch_enabled) push2(op_bind_renderbuffer, (int)target, rb);
+            else glBindRenderbuffer((int)target, rb);
         }
 
         public static void BindTexture(TextureTarget target, int tex)
@@ -667,8 +698,13 @@ namespace osu.Framework.Platform.Web
 
         public static void InvalidateFramebuffer(FramebufferTarget target, int count, ref FramebufferAttachment attachment)
         {
-            FlushCommands();
-            fixed (FramebufferAttachment* p = &attachment) glInvalidateFramebuffer((int)target, count, (int*)p);
+            if (batch_enabled && count == 1)
+                push2(op_invalidate_framebuffer_1, (int)target, (int)attachment);
+            else
+            {
+                FlushCommands();
+                fixed (FramebufferAttachment* p = &attachment) glInvalidateFramebuffer((int)target, count, (int*)p);
+            }
         }
 
         public static void LinkProgram(int program)
@@ -679,8 +715,8 @@ namespace osu.Framework.Platform.Web
 
         public static void PixelStore(PixelStoreParameter pname, int param)
         {
-            FlushCommands();
-            glPixelStorei((int)pname, param);
+            if (batch_enabled) push2(op_pixel_store_i, (int)pname, param);
+            else glPixelStorei((int)pname, param);
         }
 
         public static void ReadPixels<T>(int x, int y, int w, int h, PixelFormat format, PixelType type, ref T data) where T : unmanaged
@@ -691,8 +727,8 @@ namespace osu.Framework.Platform.Web
 
         public static void RenderbufferStorage(RenderbufferTarget target, RenderbufferInternalFormat format, int w, int h)
         {
-            FlushCommands();
-            glRenderbufferStorage((int)target, (int)format, w, h);
+            if (batch_enabled) push4(op_renderbuffer_storage, (int)target, (int)format, w, h);
+            else glRenderbufferStorage((int)target, (int)format, w, h);
         }
 
         public static void Scissor(int x, int y, int w, int h)
@@ -741,8 +777,8 @@ namespace osu.Framework.Platform.Web
 
         public static void TexParameter(TextureTarget target, TextureParameterName pname, int param)
         {
-            FlushCommands();
-            glTexParameteri((int)target, (int)pname, param);
+            if (batch_enabled) push3(op_tex_parameter_i, (int)target, (int)pname, param);
+            else glTexParameteri((int)target, (int)pname, param);
         }
 
         public static void TexSubImage2D(TextureTarget2d target, int level, int x, int y, int w, int h, PixelFormat format, PixelType type, IntPtr data)
@@ -753,32 +789,32 @@ namespace osu.Framework.Platform.Web
 
         public static void Uniform1(int loc, int v)
         {
-            FlushCommands();
-            glUniform1i(loc, v);
+            if (batch_enabled) push2(op_uniform_1i, loc, v);
+            else glUniform1i(loc, v);
         }
 
         public static void Uniform1(int loc, float v)
         {
-            FlushCommands();
-            glUniform1f(loc, v);
+            if (batch_enabled) push2(op_uniform_1f, loc, BitConverter.SingleToInt32Bits(v));
+            else glUniform1f(loc, v);
         }
 
         public static void Uniform2(int loc, ref osuTK.Vector2 v)
         {
-            FlushCommands();
-            fixed (osuTK.Vector2* p = &v) glUniform2fv(loc, 1, (float*)p);
+            if (batch_enabled) push3(op_uniform_2f, loc, BitConverter.SingleToInt32Bits(v.X), BitConverter.SingleToInt32Bits(v.Y));
+            else fixed (osuTK.Vector2* p = &v) glUniform2fv(loc, 1, (float*)p);
         }
 
         public static void Uniform3(int loc, ref osuTK.Vector3 v)
         {
-            FlushCommands();
-            fixed (osuTK.Vector3* p = &v) glUniform3fv(loc, 1, (float*)p);
+            if (batch_enabled) push4(op_uniform_3f, loc, BitConverter.SingleToInt32Bits(v.X), BitConverter.SingleToInt32Bits(v.Y), BitConverter.SingleToInt32Bits(v.Z));
+            else fixed (osuTK.Vector3* p = &v) glUniform3fv(loc, 1, (float*)p);
         }
 
         public static void Uniform4(int loc, ref osuTK.Vector4 v)
         {
-            FlushCommands();
-            fixed (osuTK.Vector4* p = &v) glUniform4fv(loc, 1, (float*)p);
+            if (batch_enabled) push5(op_uniform_4f, loc, BitConverter.SingleToInt32Bits(v.X), BitConverter.SingleToInt32Bits(v.Y), BitConverter.SingleToInt32Bits(v.Z), BitConverter.SingleToInt32Bits(v.W));
+            else fixed (osuTK.Vector4* p = &v) glUniform4fv(loc, 1, (float*)p);
         }
 
         public static void UniformBlockBinding(int program, int index, int binding)
@@ -789,20 +825,20 @@ namespace osu.Framework.Platform.Web
 
         public static void UniformMatrix2(int loc, bool transpose, ref osuTK.Matrix2 m)
         {
-            FlushCommands();
-            fixed (osuTK.Matrix2* p = &m) glUniformMatrix2fv(loc, 1, b(transpose), (float*)p);
+            if (batch_enabled) fixed (osuTK.Matrix2* p = &m) enqueueUniformMatrix(op_uniform_mat2, loc, transpose, p, 4 * sizeof(float));
+            else fixed (osuTK.Matrix2* p = &m) glUniformMatrix2fv(loc, 1, b(transpose), (float*)p);
         }
 
         public static void UniformMatrix3(int loc, bool transpose, ref osuTK.Matrix3 m)
         {
-            FlushCommands();
-            fixed (osuTK.Matrix3* p = &m) glUniformMatrix3fv(loc, 1, b(transpose), (float*)p);
+            if (batch_enabled) fixed (osuTK.Matrix3* p = &m) enqueueUniformMatrix(op_uniform_mat3, loc, transpose, p, 9 * sizeof(float));
+            else fixed (osuTK.Matrix3* p = &m) glUniformMatrix3fv(loc, 1, b(transpose), (float*)p);
         }
 
         public static void UniformMatrix4(int loc, bool transpose, ref osuTK.Matrix4 m)
         {
-            FlushCommands();
-            fixed (osuTK.Matrix4* p = &m) glUniformMatrix4fv(loc, 1, b(transpose), (float*)p);
+            if (batch_enabled) fixed (osuTK.Matrix4* p = &m) enqueueUniformMatrix(op_uniform_mat4, loc, transpose, p, 16 * sizeof(float));
+            else fixed (osuTK.Matrix4* p = &m) glUniformMatrix4fv(loc, 1, b(transpose), (float*)p);
         }
 
         public static void UseProgram(int program)

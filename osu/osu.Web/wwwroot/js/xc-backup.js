@@ -63,6 +63,22 @@ function drop() {
   });
 }
 
+async function openOpfsFilesDir() {
+  try {
+    if (!navigator?.storage?.getDirectory) return null;
+    const root = await navigator.storage.getDirectory();
+    return await root.getDirectoryHandle('xc-files', { create: false });
+  } catch { return null; }
+}
+
+async function clearOpfsFilesDir() {
+  try {
+    if (!navigator?.storage?.getDirectory) return;
+    const root = await navigator.storage.getDirectory();
+    await root.removeEntry('xc-files', { recursive: true });
+  } catch { }
+}
+
 const u32 = (v) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, v, true); return b; };
 const f64 = (v) => { const b = new Uint8Array(8); new DataView(b.buffer).setFloat64(0, v, true); return b; };
 const isDir = (mode) => (mode & 0o170000) === 0o040000;
@@ -93,12 +109,24 @@ export async function exportBackup({ build = '', password = '', onProgress } = {
       throw new BackupError('empty');
     }
     const keys = (await req(db.transaction(DB_STORE).objectStore(DB_STORE).getAllKeys())).filter((k) => typeof k === 'string').sort();
-    if (!keys.length) throw new BackupError('empty');
+    const keySet = new Set(keys);
+    const opfsEntries = [];
+    const opfsDir = await openOpfsFilesDir();
+    if (opfsDir) {
+      for await (const [fname, handle] of opfsDir.entries()) {
+        if (handle.kind !== 'file' || fname === '.xc-probe') continue;
+        const fullPath = `${DB_NAME}/xc-osu/files/${decodeURIComponent(fname)}`;
+        if (!keySet.has(fullPath)) opfsEntries.push({ fullPath, handle });
+      }
+      opfsEntries.sort((a, b) => a.fullPath.localeCompare(b.fullPath));
+    }
+    const totalCount = keys.length + opfsEntries.length;
+    if (!totalCount) throw new BackupError('empty');
 
     const settings = {};
     for (const k of SETTINGS_KEYS) { try { const v = localStorage.getItem(k); if (v != null) settings[k] = v; } catch { } }
     const enc = new TextEncoder();
-    const header = enc.encode(JSON.stringify({ app: 'xc-osu!', version: VERSION, created: d.toISOString(), build, entries: keys.length, localStorage: settings }));
+    const header = enc.encode(JSON.stringify({ app: 'xc-osu!', version: VERSION, created: d.toISOString(), build, entries: totalCount, localStorage: settings }));
 
     let preamble = new Uint8Array(10);
     preamble.set(enc.encode(MAGIC)); preamble[8] = VERSION; preamble[9] = FLAG_GZIP;
@@ -133,7 +161,24 @@ export async function exportBackup({ build = '', password = '', onProgress } = {
           if (!dir && e.contents.byteLength) await w.write(e.contents instanceof Uint8Array ? e.contents : new Uint8Array(e.contents.buffer || e.contents, e.contents.byteOffset || 0, e.contents.byteLength));
           written++;
         }
-        if (i % 16 === 0 || i === keys.length - 1) onProgress?.(i + 1, keys.length, bytes);
+        if (i % 16 === 0 || i === keys.length - 1) onProgress?.(i + 1, totalCount, bytes);
+      }
+      for (let i = 0; i < opfsEntries.length; i++) {
+        const { fullPath, handle } = opfsEntries[i];
+        const f = await handle.getFile();
+        const data = new Uint8Array(await f.arrayBuffer());
+        const path = enc.encode(fullPath);
+        const meta = new Uint8Array(4 + path.length + 4 + 8 + 1 + 8), v = new DataView(meta.buffer);
+        v.setUint32(0, path.length, true); meta.set(path, 4);
+        let o = 4 + path.length;
+        v.setUint32(o, 0o100666, true); o += 4;
+        v.setFloat64(o, f.lastModified || Date.now(), true); o += 8;
+        meta[o++] = 1;
+        v.setFloat64(o, data.byteLength, true);
+        await w.write(meta);
+        if (data.byteLength) await w.write(data);
+        written++;
+        if (i % 16 === 0 || i === opfsEntries.length - 1) onProgress?.(keys.length + i + 1, totalCount, bytes);
       }
       await w.write(u32(0)); await w.write(u32(written));
       await w.close();
@@ -255,6 +300,7 @@ export async function importBackup(file, { onProgress, password = '' } = {}) {
   const estimate = await globalThis.navigator?.storage?.estimate?.();
   if (estimate?.quota && totalBytes > estimate.quota * 0.9) throw new BackupError('format', 'Backup exceeds browser storage capacity');
   await drop();
+  await clearOpfsFilesDir();
   const { db } = await open(true);
   try {
     let batch = [], size = 0;

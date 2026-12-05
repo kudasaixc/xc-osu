@@ -466,6 +466,50 @@ namespace osu.Framework.Platform
         public double LastUpdateMaskMs { get; private set; }
         public double LastUpdateDrawNodesMs { get; private set; }
 
+        private static readonly bool alloc_probe = Environment.GetEnvironmentVariable("XC_ALLOC_PROBE") == "1";
+        private long apUpdFrames, apUpdTreeB, apUpdMaskB, apUpdDnB, apUpdOtherB, apUpdLastAlloc, apUpdNextPrint;
+        private long apDrwFrames, apDrwBeginB, apDrwDrawB, apDrwFinishB, apDrwNextPrint;
+        private Dictionary<Type, (long selfB, long selfT, long inclB, long inclT, int calls)>? apTypeStats;
+
+        private void apRecord(Type t, long selfB, long selfT, long inclB, long inclT)
+        {
+            apTypeStats ??= new Dictionary<Type, (long, long, long, long, int)>(256);
+            if (apTypeStats.TryGetValue(t, out var cur))
+                apTypeStats[t] = (cur.selfB + selfB, cur.selfT + selfT, cur.inclB + inclB, cur.inclT + inclT, cur.calls + 1);
+            else
+                apTypeStats[t] = (selfB, selfT, inclB, inclT, 1);
+        }
+
+        private void apDumpTypes(string tag)
+        {
+            if (apTypeStats == null || apTypeStats.Count == 0) return;
+
+            var byB = new List<(Type t, long selfB, long inclB, double selfMs, int calls)>(apTypeStats.Count);
+            double tickMs = 1000.0 / Stopwatch.Frequency;
+            foreach (var kv in apTypeStats)
+                byB.Add((kv.Key, kv.Value.selfB, kv.Value.inclB, kv.Value.selfT * tickMs, kv.Value.calls));
+
+            byB.Sort((a, b) => b.selfB.CompareTo(a.selfB));
+            var sb = new System.Text.StringBuilder($"[alloc-probe] {tag} TOP-ALLOC:");
+            for (int i = 0; i < Math.Min(12, byB.Count); i++)
+            {
+                if (byB[i].selfB <= 0) break;
+                sb.Append($" {byB[i].t.Name}={byB[i].selfB}B({byB[i].calls}x)");
+            }
+            Console.WriteLine(sb.ToString());
+
+            byB.Sort((a, b) => b.selfMs.CompareTo(a.selfMs));
+            sb.Clear();
+            sb.Append($"[alloc-probe] {tag} TOP-TIME:");
+            for (int i = 0; i < Math.Min(10, byB.Count); i++)
+            {
+                if (byB[i].selfMs < 0.05) break;
+                sb.Append($" {byB[i].t.Name}={byB[i].selfMs:0.00}ms/{byB[i].selfB}B({byB[i].calls}x)");
+            }
+            Console.WriteLine(sb.ToString());
+            apTypeStats.Clear();
+        }
+
         /// <summary>
         /// Lets a platform host skip redundant draw-node generation when an unread frame is already queued for draw.
         /// </summary>
@@ -492,9 +536,33 @@ namespace osu.Framework.Platform
 
             bool observe = GameThread.FrameObserver != null;
             long phaseStart = observe ? Stopwatch.GetTimestamp() : 0;
+
+            bool sampleTree = false;
+            long ap0 = 0, ap1 = 0, ap2 = 0, ap3 = 0;
+            if (alloc_probe)
+            {
+                ap0 = GC.GetAllocatedBytesForCurrentThread();
+                if (apUpdLastAlloc > 0)
+                    apUpdOtherB += Math.Max(0, ap0 - apUpdLastAlloc);
+
+                long nowTicks = Stopwatch.GetTimestamp();
+                if (nowTicks >= apUpdNextPrint)
+                {
+                    sampleTree = true;
+                    CompositeDrawable.AllocProbeRecord ??= apRecord;
+                    apTypeStats?.Clear();
+                    CompositeDrawable.AllocProbeChildBytes = 0;
+                    CompositeDrawable.AllocProbeChildTicks = 0;
+                    CompositeDrawable.AllocProbeSampling = true;
+                }
+            }
+
             Root.UpdateSubTree();
+            if (sampleTree) CompositeDrawable.AllocProbeSampling = false;
+            if (alloc_probe) ap1 = GC.GetAllocatedBytesForCurrentThread();
             if (observe) { LastUpdateTreeMs = Stopwatch.GetElapsedTime(phaseStart).TotalMilliseconds; phaseStart = Stopwatch.GetTimestamp(); }
             Root.UpdateSubTreeMasking();
+            if (alloc_probe) ap2 = GC.GetAllocatedBytesForCurrentThread();
             if (observe) { LastUpdateMaskMs = Stopwatch.GetElapsedTime(phaseStart).TotalMilliseconds; phaseStart = Stopwatch.GetTimestamp(); }
 
             if (ShouldGenerateDrawNodes(drawRoots.HasUnreadFrame))
@@ -509,6 +577,28 @@ namespace osu.Framework.Platform
             }
             else if (observe)
                 LastUpdateDrawNodesMs = 0;
+
+            if (alloc_probe)
+            {
+                ap3 = GC.GetAllocatedBytesForCurrentThread();
+                if (!sampleTree)
+                {
+                    apUpdFrames++;
+                    apUpdTreeB += Math.Max(0, ap1 - ap0);
+                    apUpdMaskB += Math.Max(0, ap2 - ap1);
+                    apUpdDnB += Math.Max(0, ap3 - ap2);
+                }
+                else
+                {
+                    long n = Math.Max(1, apUpdFrames);
+                    double tot = (apUpdTreeB + apUpdMaskB + apUpdDnB + apUpdOtherB) / 1024.0 / n;
+                    Console.WriteLine($"[alloc-probe] UPD n={apUpdFrames} avg={tot:0.2f}KB/f (tree={apUpdTreeB / 1024.0 / n:0.2f} mask={apUpdMaskB / 1024.0 / n:0.2f} dn={apUpdDnB / 1024.0 / n:0.2f} other={apUpdOtherB / 1024.0 / n:0.2f})");
+                    apDumpTypes("UPD");
+                    apUpdFrames = apUpdTreeB = apUpdMaskB = apUpdDnB = apUpdOtherB = 0;
+                    apUpdNextPrint = Stopwatch.GetTimestamp() + Stopwatch.Frequency * 2;
+                }
+                apUpdLastAlloc = GC.GetAllocatedBytesForCurrentThread();
+            }
         }
 
         public long DrawReadyTimestamp { get; private set; }
@@ -573,8 +663,10 @@ namespace osu.Framework.Platform
 
             try
             {
+                long dp0 = alloc_probe ? GC.GetAllocatedBytesForCurrentThread() : 0;
                 using (drawMonitor.BeginCollecting(PerformanceCollectionType.DrawReset))
                     Renderer.BeginFrame(new Vector2(Window.ClientSize.Width, Window.ClientSize.Height));
+                long dp1 = alloc_probe ? GC.GetAllocatedBytesForCurrentThread() : 0;
 
                 if (!bypassFrontToBackPass.Value)
                 {
@@ -603,10 +695,29 @@ namespace osu.Framework.Platform
 
                 Renderer.PopDepthInfo();
 
+                long dp2 = alloc_probe ? GC.GetAllocatedBytesForCurrentThread() : 0;
                 Renderer.FinishFrame();
 
                 using (drawMonitor.BeginCollecting(PerformanceCollectionType.SwapBuffer))
                     Swap();
+
+                if (alloc_probe)
+                {
+                    long dp3 = GC.GetAllocatedBytesForCurrentThread();
+                    apDrwFrames++;
+                    apDrwBeginB += Math.Max(0, dp1 - dp0);
+                    apDrwDrawB += Math.Max(0, dp2 - dp1);
+                    apDrwFinishB += Math.Max(0, dp3 - dp2);
+                    long nowTicks = Stopwatch.GetTimestamp();
+                    if (nowTicks >= apDrwNextPrint)
+                    {
+                        long n = Math.Max(1, apDrwFrames);
+                        double tot = (apDrwBeginB + apDrwDrawB + apDrwFinishB) / 1024.0 / n;
+                        Console.WriteLine($"[alloc-probe] DRW n={apDrwFrames} avg={tot:0.2f}KB/f (begin={apDrwBeginB / 1024.0 / n:0.2f} draw={apDrwDrawB / 1024.0 / n:0.2f} finish={apDrwFinishB / 1024.0 / n:0.2f})");
+                        apDrwFrames = apDrwBeginB = apDrwDrawB = apDrwFinishB = 0;
+                        apDrwNextPrint = nowTicks + Stopwatch.Frequency * 2;
+                    }
+                }
 
                 if (observeDraw) DrawSubmittedTimestamp = Stopwatch.GetTimestamp();
                 Window.OnDraw();

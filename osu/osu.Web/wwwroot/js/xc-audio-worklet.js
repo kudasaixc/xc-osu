@@ -6,7 +6,7 @@
 //    their PCM, so they start in the very next block instead of waiting for the mixer thread and the ring.
 // ctrl (Int32): [0]=read frames (we own) [1]=write frames (mixer owns) [2]=capacity [3]=latency frames [4]=running [5]=underruns
 // voices: see xcbass.c ("direct voices").
-const NVOICE = 32;
+const NVOICE = 64;
 
 class XcOutput extends AudioWorkletProcessor {
   constructor(options) {

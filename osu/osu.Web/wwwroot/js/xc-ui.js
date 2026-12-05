@@ -466,6 +466,7 @@ export function installUi(rt, canvas, hooks) {
         break;
       case 13: pickFiles(s); break;
       case 15: hooks.onStartGate?.(); break; // engine loaded, waiting for the player's click
+      case 16: hooks.onPlaying?.(!!a); break;
     }
   };
 

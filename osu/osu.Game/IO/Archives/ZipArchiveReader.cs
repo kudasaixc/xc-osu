@@ -95,7 +95,7 @@ namespace osu.Game.IO.Archives
 
                 if (entry.Size > 0)
                 {
-                    var owner = MemoryAllocator.Default.Allocate<byte>((int)entry.Size);
+                    var owner = SixLabors.ImageSharp.Configuration.Default.MemoryAllocator.Allocate<byte>((int)entry.Size);
                     s.ReadExactly(owner.Memory.Span);
                     return new MemoryOwnerMemoryStream(owner);
                 }

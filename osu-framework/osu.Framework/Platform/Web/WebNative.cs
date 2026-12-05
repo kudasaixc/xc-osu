@@ -28,6 +28,9 @@ namespace osu.Framework.Platform.Web
 
         public static bool IsBrowser => OperatingSystem.IsBrowser();
 
+        /// <summary>True when the browser tab is visible (updated by xc-ui.js via visibilitychange).</summary>
+        public static bool IsPageVisible => !OperatingSystem.IsBrowser() || WebShared.Instance.Read(WebShared.VISIBLE) != 0;
+
         /// <summary>
         /// Fire-and-forget request executed on the browser UI thread (see wwwroot/js/xc-ui.js, <c>xcUi</c>).
         /// </summary>
@@ -92,6 +95,7 @@ namespace osu.Framework.Platform.Web
         RequestFiles = 13,
         DownloadFile = 14,
         StartGateReady = 15,
+        SetPlaying = 16,
     }
 
     /// <summary>

@@ -6,6 +6,7 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
 using JetBrains.Annotations;
 using osu.Framework.Extensions.ImageExtensions;
 using osu.Framework.Graphics.Primitives;
@@ -39,16 +40,18 @@ namespace osu.Framework.Graphics.Textures
         /// </summary>
         public RectangleI Bounds { get; set; }
 
-        public ReadOnlySpan<Rgba32> Data => pixelMemory.Span;
+        public ReadOnlySpan<Rgba32> Data => stbiImage != null ? MemoryMarshal.Cast<byte, Rgba32>(stbiImage.Data) : pixelMemory.Span;
 
-        public int Width => image?.Width ?? 0;
+        public int Width => stbiImage?.Width ?? image?.Width ?? 0;
 
-        public int Height => image?.Height ?? 0;
+        public int Height => stbiImage?.Height ?? image?.Height ?? 0;
 
         /// <summary>
         /// The backing texture. A handle is kept to avoid early GC.
         /// </summary>
         private readonly Image<Rgba32> image;
+
+        private StbiImage stbiImage;
 
         private ReadOnlyPixelMemory<Rgba32> pixelMemory;
 
@@ -69,8 +72,15 @@ namespace osu.Framework.Graphics.Textures
         /// </summary>
         /// <param name="stream">The image content.</param>
         public TextureUpload(Stream stream)
-            : this(LoadFromStream<Rgba32>(stream))
         {
+            if (OperatingSystem.IsBrowser() && tryLoadStbiImage(stream, out var decoded))
+            {
+                stbiImage = decoded;
+                return;
+            }
+
+            image = OperatingSystem.IsBrowser() ? Image.Load<Rgba32>(DECODER_OPTIONS, stream) : LoadFromStream<Rgba32>(stream);
+            pixelMemory = image.CreateReadOnlyPixelMemory();
         }
 
         private static bool stbiNotFound;
@@ -94,25 +104,65 @@ namespace osu.Framework.Graphics.Textures
             return Image.Load<TPixel>(DECODER_OPTIONS, stream);
         }
 
-        private static bool loadUsingStbi<TPixel>(Stream stream, [CanBeNull] out Image<TPixel> image) where TPixel : unmanaged, IPixel<TPixel>
+        private static unsafe bool tryLoadStbiImage(Stream stream, [CanBeNull] out StbiImage decoded)
         {
-            image = null;
-            if (stbiNotFound)
+            decoded = null;
+            if (stbiNotFound || stream == null)
                 return false;
 
-            long initialPos = stream.Position;
+            long initialPos = stream.CanSeek ? stream.Position : 0;
 
             try
             {
-                using (var buffer = SixLabors.ImageSharp.Configuration.Default.MemoryAllocator.Allocate<byte>((int)stream.Length))
+                // Zero-copy fast path for native streams (WebResourcePackStore / WebOpfsStorage NativeBufferStream).
+                if (stream is UnmanagedMemoryStream ums)
                 {
-                    stream.ReadExactly(buffer.Memory.Span);
+                    int remaining = checked((int)(ums.Length - ums.Position));
+                    if (remaining <= 0)
+                        return false;
 
-                    using (var stbiImage = Stbi.LoadFromMemory(buffer.Memory.Span, 4))
+                    decoded = Stbi.LoadFromMemory(new ReadOnlySpan<byte>(ums.PositionPointer, remaining), 4);
+                    ums.Position = ums.Length;
+                    return true;
+                }
+
+                // Zero-copy fast path for MemoryStream backed by an exposed array.
+                if (stream is MemoryStream ms && ms.TryGetBuffer(out ArraySegment<byte> seg))
+                {
+                    int pos = checked((int)ms.Position);
+                    int remaining = checked((int)(ms.Length - ms.Position));
+                    if (remaining <= 0)
+                        return false;
+
+                    decoded = Stbi.LoadFromMemory(seg.AsSpan(pos, remaining), 4);
+                    ms.Position = ms.Length;
+                    return true;
+                }
+
+                int len = checked((int)(stream.Length - initialPos));
+                if (len <= 0)
+                    return false;
+
+                if (OperatingSystem.IsBrowser())
+                {
+                    byte* tmp = (byte*)NativeMemory.Alloc((nuint)len);
+                    try
                     {
-                        image = Image.LoadPixelData(MemoryMarshal.Cast<byte, TPixel>(stbiImage.Data), stbiImage.Width, stbiImage.Height);
+                        stream.ReadExactly(new Span<byte>(tmp, len));
+                        decoded = Stbi.LoadFromMemory(new ReadOnlySpan<byte>(tmp, len), 4);
                         return true;
                     }
+                    finally
+                    {
+                        NativeMemory.Free(tmp);
+                    }
+                }
+
+                using (var buffer = SixLabors.ImageSharp.Configuration.Default.MemoryAllocator.Allocate<byte>(len))
+                {
+                    stream.ReadExactly(buffer.Memory.Span);
+                    decoded = Stbi.LoadFromMemory(buffer.Memory.Span, 4);
+                    return true;
                 }
             }
             catch (Exception e)
@@ -121,10 +171,24 @@ namespace osu.Framework.Graphics.Textures
                     stbiNotFound = true;
 
                 Logger.Log($"Texture could not be loaded via STB; falling back to ImageSharp: {e.Message}");
-                stream.Position = initialPos;
+                if (stream.CanSeek)
+                    stream.Position = initialPos;
             }
 
             return false;
+        }
+
+        private static bool loadUsingStbi<TPixel>(Stream stream, [CanBeNull] out Image<TPixel> image) where TPixel : unmanaged, IPixel<TPixel>
+        {
+            image = null;
+            if (!tryLoadStbiImage(stream, out var decoded))
+                return false;
+
+            using (decoded)
+            {
+                image = Image.LoadPixelData(MemoryMarshal.Cast<byte, TPixel>(decoded.Data), decoded.Width, decoded.Height);
+                return true;
+            }
         }
 
         /// <summary>
@@ -136,7 +200,12 @@ namespace osu.Framework.Graphics.Textures
 
         #region IDisposable Support
 
-        private bool disposed;
+        private int disposed;
+
+        ~TextureUpload()
+        {
+            Dispose(false);
+        }
 
         public void Dispose()
         {
@@ -146,13 +215,17 @@ namespace osu.Framework.Graphics.Textures
 
         protected virtual void Dispose(bool isDisposing)
         {
-            if (disposed)
+            if (Interlocked.Exchange(ref disposed, 1) != 0)
                 return;
 
-            image?.Dispose();
-            pixelMemory.Dispose();
+            var stbi = Interlocked.Exchange(ref stbiImage, null);
+            stbi?.Dispose();
 
-            disposed = true;
+            if (isDisposing)
+            {
+                image?.Dispose();
+                pixelMemory.Dispose();
+            }
         }
 
         #endregion

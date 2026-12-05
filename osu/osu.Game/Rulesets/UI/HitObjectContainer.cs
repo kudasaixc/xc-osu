@@ -21,7 +21,29 @@ namespace osu.Game.Rulesets.UI
     {
         public IEnumerable<DrawableHitObject> Objects => InternalChildren.Cast<DrawableHitObject>().OrderBy(h => h.HitObject.StartTime);
 
-        public IEnumerable<DrawableHitObject> AliveObjects => AliveEntries.Values.OrderBy(h => h.HitObject.StartTime);
+        public IEnumerable<DrawableHitObject> AliveObjects => getAliveObjectsSorted();
+
+        private readonly List<DrawableHitObject> aliveObjectsCache = new List<DrawableHitObject>();
+        private readonly Comparison<DrawableHitObject> aliveObjectsComparison;
+        private bool aliveObjectsDirty;
+
+        private IReadOnlyList<DrawableHitObject> getAliveObjectsSorted()
+        {
+            if (aliveObjectsDirty || aliveObjectsCache.Count != AliveEntries.Count)
+            {
+                aliveObjectsCache.Clear();
+
+                foreach (var kvp in AliveEntries)
+                    aliveObjectsCache.Add(kvp.Value);
+
+                if (aliveObjectsCache.Count > 1)
+                    aliveObjectsCache.Sort(aliveObjectsComparison);
+
+                aliveObjectsDirty = false;
+            }
+
+            return aliveObjectsCache;
+        }
 
         /// <summary>
         /// Invoked when a <see cref="DrawableHitObject"/> is judged.
@@ -54,6 +76,11 @@ namespace osu.Game.Rulesets.UI
         public HitObjectContainer()
         {
             RelativeSizeAxes = Axes.Both;
+            aliveObjectsComparison = (x, y) =>
+            {
+                int i = x.HitObject.StartTime.CompareTo(y.HitObject.StartTime);
+                return i == 0 ? CompareReverseChildID(y, x) : i;
+            };
         }
 
         protected override void LoadAsyncComplete()
@@ -61,6 +88,7 @@ namespace osu.Game.Rulesets.UI
             base.LoadAsyncComplete();
 
             // Application of hitobjects during load() may have changed their start times, so ensure the correct sorting order.
+            aliveObjectsDirty = true;
             SortInternal();
         }
 
@@ -88,6 +116,7 @@ namespace osu.Game.Rulesets.UI
 
         protected override void AddDrawable(HitObjectLifetimeEntry entry, DrawableHitObject drawable)
         {
+            aliveObjectsDirty = true;
             if (nonPooledDrawableMap.ContainsKey(entry)) return;
 
             addDrawable(drawable);
@@ -96,6 +125,7 @@ namespace osu.Game.Rulesets.UI
 
         protected override void RemoveDrawable(HitObjectLifetimeEntry entry, DrawableHitObject drawable)
         {
+            aliveObjectsDirty = true;
             drawable.OnKilled();
             if (nonPooledDrawableMap.ContainsKey(entry)) return;
 
@@ -156,6 +186,7 @@ namespace osu.Game.Rulesets.UI
 
             bindable.BindValueChanged(_ =>
             {
+                aliveObjectsDirty = true;
                 if (LoadState >= LoadState.Ready)
                     SortInternal();
             });

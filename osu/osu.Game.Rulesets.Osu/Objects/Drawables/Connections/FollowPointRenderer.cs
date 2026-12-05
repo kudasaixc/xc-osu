@@ -27,13 +27,28 @@ namespace osu.Game.Rulesets.Osu.Objects.Drawables.Connections
         private readonly List<FollowPointLifetimeEntry> lifetimeEntries = new List<FollowPointLifetimeEntry>();
         private readonly Dictionary<HitObject, IBindable> startTimeMap = new Dictionary<HitObject, IBindable>();
 
+        private static readonly IComparer<FollowPointLifetimeEntry> entry_comparer = Comparer<FollowPointLifetimeEntry>.Create((e1, e2) =>
+        {
+            int comp = e1.Start.StartTime.CompareTo(e2.Start.StartTime);
+
+            if (comp != 0)
+                return comp;
+
+            // we always want to insert the new item after equal ones.
+            // this is important for beatmaps with multiple hitobjects at the same point in time.
+            // if we use standard comparison insert order, there will be a churn of connections getting re-updated to
+            // the next object at the point-in-time, adding a construction/disposal overhead (see FollowPointConnection.End implementation's ClearInternal).
+            // this is easily visible on https://osu.ppy.sh/beatmapsets/150945#osu/372245
+            return -1;
+        });
+
         [BackgroundDependencyLoader]
         private void load()
         {
             InternalChildren = new Drawable[]
             {
-                connectionPool = new DrawablePool<FollowPointConnection>(10, 200),
-                pointPool = new DrawablePool<FollowPoint>(50, 1000)
+                connectionPool = new DrawablePool<FollowPointConnection>(10, 600),
+                pointPool = new DrawablePool<FollowPoint>(50, 2500)
             };
         }
 
@@ -58,20 +73,7 @@ namespace osu.Game.Rulesets.Osu.Objects.Drawables.Connections
         {
             var newEntry = new FollowPointLifetimeEntry(hitObject);
 
-            int index = lifetimeEntries.AddInPlace(newEntry, Comparer<FollowPointLifetimeEntry>.Create((e1, e2) =>
-            {
-                int comp = e1.Start.StartTime.CompareTo(e2.Start.StartTime);
-
-                if (comp != 0)
-                    return comp;
-
-                // we always want to insert the new item after equal ones.
-                // this is important for beatmaps with multiple hitobjects at the same point in time.
-                // if we use standard comparison insert order, there will be a churn of connections getting re-updated to
-                // the next object at the point-in-time, adding a construction/disposal overhead (see FollowPointConnection.End implementation's ClearInternal).
-                // this is easily visible on https://osu.ppy.sh/beatmapsets/150945#osu/372245
-                return -1;
-            }));
+            int index = lifetimeEntries.AddInPlace(newEntry, entry_comparer);
 
             if (index < lifetimeEntries.Count - 1)
             {

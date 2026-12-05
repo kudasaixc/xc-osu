@@ -38,7 +38,13 @@ namespace osu.Framework.Graphics.Textures
                 using (var stream = store.GetStream(name))
                 {
                     if (stream != null)
+                    {
+                        // xc-osu!: on browser, keep decoded pixels in native Stbi memory (zero managed Image<Rgba32> / LOS copies).
+                        if (OperatingSystem.IsBrowser() && GetType() == typeof(TextureLoaderStore))
+                            return new TextureUpload(stream);
+
                         return new TextureUpload(ImageFromStream<Rgba32>(stream));
+                    }
                 }
             }
             catch

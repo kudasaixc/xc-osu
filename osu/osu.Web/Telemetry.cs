@@ -240,6 +240,8 @@ namespace osu.Web
 
         private static void triggerFlight(string thread, bool severe = false)
         {
+            if (!WebNative.IsPageVisible) return;
+
             long at = unixMs();
             lock (flightLock)
             {
@@ -309,6 +311,8 @@ namespace osu.Web
 
         private static void addSpike(Channel c, string kind, double ms, double work, int gc0, int gc1, double gcPause, int missed = 0, int tex = 0, int texQueued = 0)
         {
+            if (!WebNative.IsPageVisible) return;
+
             var s = new Spike
             {
                 Thread = c.Name, Kind = kind, At = unixMs(), Ms = ms, Work = work,
@@ -402,7 +406,8 @@ namespace osu.Web
 
             // Capture only missed display deadlines or sustained repeats. A slow update/audio
             // callback can still meet the next display deadline and must not consume the capture budget.
-            if (StutterCapturePolicy.ShouldCapture(interval, p, c.EmptyRun, endedRun))
+            double maxUpdHz = host?.UpdateThread?.ActiveHz ?? 0;
+            if (StutterCapturePolicy.ShouldCapture(interval, p, c.EmptyRun, endedRun, maxUpdHz))
                 triggerFlight("draw", StutterCapturePolicy.IsSevere(interval, p, c.EmptyRun, endedRun));
 
             if (late || slow)
@@ -522,10 +527,11 @@ namespace osu.Web
                     gc.Num("pause", Math.Round((pause - lastPause).TotalMilliseconds, 1));
                     if (pauseEstimated) gc.Num("est", 1); // estimated from input thread stalls, not reported by the runtime
                     gc.Num("heap", Math.Round(GC.GetTotalMemory(false) / 1048576.0, 1));
-                    gc.Num("alloc", Math.Round((alloc - lastAlloc) / 1048576.0, 1));
+                    long allocDelta = alloc - lastAlloc;
+                    if (allocDelta < 0) allocDelta = 0; // Mono can dip briefly when a worker exits / nursery resets
+                    gc.Num("alloc", Math.Round(allocDelta / 1048576.0, 1));
                     lastPause = pause;
                     lastAlloc = alloc;
-                    j.Raw("gc", gc.ToString());
 
                     try
                     {
@@ -537,9 +543,14 @@ namespace osu.Web
                     {
                     }
 
-                    // mallinfo() walks the heap for ~4-5 ms under the malloc lock: once a minute, and never during gameplay
-                    if (!playing && (++memoryMapWindow % 6 == 1))
-                        j.Raw("mem", memoryMap());
+                    j.Raw("gc", gc.ToString());
+
+                    // Always collect O(1) wasm + sbrk memory stats without taking the dlmalloc lock.
+                    // Full mallinfo() takes 11-21 ms under the global malloc lock at 1+ GB heap, so keep it opt-in (XC_MEM_STATS=1).
+                    if (fullMemStats && !playing && (++memoryMapWindow % 6 == 1))
+                        j.Raw("mem", memoryMap(full: true));
+                    else if (++memoryMapWindow % 6 == 1)
+                        j.Raw("mem", memoryMap(full: false));
 
                     var res = WebResourcePackStore.TakeStats();
                     if (res.Reads > 0 || res.Misses > 0)
@@ -565,26 +576,46 @@ namespace osu.Web
         [System.Runtime.InteropServices.DllImport("xcweb")]
         private static extern unsafe void xc_mem_stats(double* stats);
 
+        [System.Runtime.InteropServices.DllImport("xcweb")]
+        private static extern unsafe void xc_mem_stats_fast(double* stats);
+
+        private static readonly bool fullMemStats = Environment.GetEnvironmentVariable("XC_MEM_STATS") == "1";
+        private static double lastWasmBytes;
+
         /// <summary>
-        /// Where the wasm linear memory goes: total size, sbrk top (assemblies, static data and the malloc arena all sit
-        /// below it), malloc arena / in use / free, and the cost of measuring it (mallinfo walks the heap).
+        /// Where the wasm linear memory goes. By default uses O(1) wasm + sbrk (zero malloc lock contention);
+        /// opt-in XC_MEM_STATS=1 enables full mallinfo() arena/used/free breakdown.
         /// </summary>
-        private static unsafe string memoryMap()
+        private static unsafe string memoryMap(bool full)
         {
             double* m = stackalloc double[7];
 
             try
             {
-                xc_mem_stats(m);
+                if (full) xc_mem_stats(m);
+                else xc_mem_stats_fast(m);
             }
             catch
             {
                 return "{}";
             }
 
+            if (lastWasmBytes > 0 && m[0] - lastWasmBytes >= 16 * 1048576.0)
+            {
+                emit(new Json().Str("k", "e").Str("n", "mem-grow").Num("at", unixMs())
+                               .Num("from", Math.Round(lastWasmBytes / 1048576.0, 1))
+                               .Num("to", Math.Round(m[0] / 1048576.0, 1))
+                               .Str("scr", screen).Str("ov", overlay).Num("play", playing ? 1 : 0));
+            }
+
+            lastWasmBytes = m[0];
+
             static double mb(double v) => Math.Round(v / 1048576.0, 1);
-            return new Json().Num("wasm", mb(m[0])).Num("sbrk", mb(m[1])).Num("arena", mb(m[2])).Num("used", mb(m[3])).Num("free", mb(m[4]))
-                             .Num("top", mb(m[5])).Num("us", Math.Round(m[6])).ToString();
+            var j = new Json().Num("wasm", mb(m[0])).Num("sbrk", mb(m[1]));
+            if (full)
+                j.Num("arena", mb(m[2])).Num("used", mb(m[3])).Num("free", mb(m[4])).Num("top", mb(m[5])).Num("us", Math.Round(m[6]));
+
+            return j.ToString();
         }
 
         private static int memoryMapWindow;

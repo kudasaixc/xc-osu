@@ -13,6 +13,7 @@ import { BootScreen, LogViewer } from './js/xc-boot.js';
 import { startTelemetry } from './js/xc-telemetry.js';
 import { PerfOverlay } from './js/xc-perf.js';
 import { openResPack } from './js/xc-respack.js';
+import { openOpfs } from './js/xc-opfs.js';
 import resPackManifest from './js/xc-respack-manifest.js';
 
 const $ = (id) => document.getElementById(id);
@@ -132,6 +133,7 @@ const builder = dotnet
 let packDone = false;
 const resPack = resPackManifest && !blocked ? openResPack(resPackManifest, {
   fetchFile: (u) => engineFetch(u),
+  iosCompat: !!(options.iosCompat || /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)),
 }) : null;
 globalThis.xcResPack = resPack;
 resPack?.ready.then(() => { packDone = true; dl.loaded++; emit(); }, () => { });
@@ -164,6 +166,17 @@ if (!auto) {
 }
 
 startTelemetry(options, build, xcLog);
+// Receive exact worker exception stack traces broadcast by instrumented dotnet.native.worker.*.mjs
+// (Chromium strips ErrorEvent.error across workers, leaving worker RuntimeErrors without a stack otherwise).
+try {
+  const workerErrChannel = new BroadcastChannel('xc-worker-err');
+  workerErrChannel.onmessage = (e) => {
+    const d = e.data || {};
+    const msg = `[worker-crash] pthread=${d.pthread || '?'} ${d.message || 'unknown error'}${d.stack ? '\n' + d.stack : ''}`;
+    console.error(msg);
+    globalThis.xcTelemetryCrash?.('worker-crash', { text: msg });
+  };
+} catch { }
 globalThis.xcTelemetryCheckpoint?.('launch-start');
 const L = buildLaunch(options);
 let lastBoot = null;
@@ -216,8 +229,9 @@ boot.stage('runtime', 'active');
 // always keep spare workers: with none (the old iOS preset), a thread started during boot waits for the main thread to
 // yield while the main thread waits for that thread, and the game froze before the window attached
 builder.withConfig({ pthreadPoolInitialSize: L.workers, pthreadPoolUnusedSize: Math.min(4, L.workers) });
-// awaited rAF loop by default; XC_DRAW_LEGACY=0 opts into the direct rAF pump (see PORTING.md, frame pacing)
-if (!('XC_DRAW_LEGACY' in L.env)) builder.withEnvironmentVariable('XC_DRAW_LEGACY', '1');
+// direct rAF pump by default (zero Promise->Task hop per frame); XC_DRAW_LEGACY=1 opts back into awaited rAF
+if (!('XC_DRAW_LEGACY' in L.env)) builder.withEnvironmentVariable('XC_DRAW_LEGACY', '0');
+if (L.iosCompat && !('XC_IOS_COMPAT' in L.env)) builder.withEnvironmentVariable('XC_IOS_COMPAT', '1');
 for (const [k, v] of Object.entries(L.env)) builder.withEnvironmentVariable(k, v);
 if (query.has('log')) builder.withEnvironmentVariable('XC_VERBOSE_LOG', '1');
 // ?bench[=short]: reproducible performance scenario (XcBench.cs, tools/perfbench.mjs); only then, ?env=K=V;K=V sets extra
@@ -252,22 +266,156 @@ try {
 const FS = rt.Module.FS;
 const ROOT = '/xc';
 
-// ---------------------------------------------------------------- persistent storage (IDBFS)
+// ---------------------------------------------------------------- persistent storage (IDBFS + OPFS)
 boot.stage('storage', 'active');
 try { FS.mkdir(ROOT); } catch { }
 let persistent = false;
+let fsDirty = false, isPlaying = false, deferredFlush = false, postPlayFlush = 0;
+let opfs = null;
+const isTransientRealmPath = (p) => typeof p === 'string' && (/\/\.management(\/|$)/.test(p) || p.endsWith('.lock') || p.endsWith('.note'));
+const idbfs = rt.Module.IDBFS || FS.filesystems?.IDBFS;
+if (idbfs && !idbfs.__xcPatched) {
+  idbfs.__xcPatched = true;
+  // 1) Skip Realm's ephemeral .management/.lock/.note files and vanish-tolerant stat/load so syncfs 44 (ENOENT) never aborts saving /xc.
+  idbfs.getLocalSet = (mount, callback) => {
+    const entries = {};
+    const check = [];
+    const pushDir = (dir) => {
+      let names;
+      try { names = FS.readdir(dir); } catch (e) { if (e?.errno === 44) return; throw e; }
+      for (const n of names) {
+        if (n === '.' || n === '..') continue;
+        const full = dir === '/' ? '/' + n : dir + '/' + n;
+        if (!isTransientRealmPath(full)) check.push(full);
+      }
+    };
+    try {
+      pushDir(mount.mountpoint);
+      while (check.length) {
+        const path = check.pop();
+        let st;
+        try { st = FS.stat(path); } catch (e) { if (e?.errno === 44) continue; return callback(e); }
+        if (FS.isDir(st.mode)) pushDir(path);
+        entries[path] = { timestamp: st.mtime };
+      }
+      return callback(null, { type: 'local', entries });
+    } catch (e) {
+      return callback(e);
+    }
+  };
+  const origLoadLocal = idbfs.loadLocalEntry.bind(idbfs);
+  idbfs.loadLocalEntry = (path, callback) => {
+    if (isTransientRealmPath(path)) return callback(null, null);
+    origLoadLocal(path, (err, entry) => {
+      if (err && (err.errno === 44 || err.code === 'ENOENT')) return callback(null, null);
+      callback(err, entry);
+    });
+  };
+  const origStoreRemote = idbfs.storeRemoteEntry.bind(idbfs);
+  idbfs.storeRemoteEntry = (store, path, entry, callback) => {
+    if (!entry) return callback(null);
+    return origStoreRemote(store, path, entry, callback);
+  };
+  // 2) WebKit-safe getRemoteSet: attach explicit onerror and fall back to store.openCursor() if index.openKeyCursor() throws.
+  idbfs.getRemoteSet = (mount, callback) => {
+    const entries = {};
+    idbfs.getDB(mount.mountpoint, (err, db) => {
+      if (err) return callback(err);
+      const scan = (useIndex) => {
+        let done = false;
+        const finish = (e, res) => { if (!done) { done = true; callback(e, res); } };
+        try {
+          const tx = db.transaction([idbfs.DB_STORE_NAME], 'readonly');
+          tx.onerror = tx.onabort = (e) => { e?.preventDefault?.(); finish(e?.target?.error || new Error('idb tx aborted')); };
+          const store = tx.objectStore(idbfs.DB_STORE_NAME);
+          const req = useIndex && store.indexNames.contains('timestamp') ? store.index('timestamp').openKeyCursor() : store.openCursor();
+          req.onerror = (e) => {
+            e?.preventDefault?.();
+            if (useIndex) { done = true; scan(false); }
+            else finish(e?.target?.error || new Error('idb cursor error'));
+          };
+          req.onsuccess = (ev) => {
+            const cursor = ev.target.result;
+            if (!cursor) return finish(null, { type: 'remote', db, entries });
+            const key = useIndex ? cursor.primaryKey : cursor.key;
+            const ts = useIndex ? cursor.key : cursor.value?.timestamp;
+            if (typeof key === 'string' && !isTransientRealmPath(key) && ts) entries[key] = { timestamp: ts instanceof Date ? ts : new Date(ts) };
+            cursor.continue();
+          };
+        } catch (e) {
+          if (useIndex) { done = true; scan(false); }
+          else finish(e);
+        }
+      };
+      scan(true);
+    });
+  };
+}
 try {
   const s0 = performance.now();
-  FS.mount(rt.Module.IDBFS || FS.filesystems.IDBFS, { autoPersist: false }, ROOT);
-  await new Promise((res) => FS.syncfs(true, (err) => { if (err) console.warn(err); res(); }));
-  persistent = true;
-  // IDBFS holds every stored file (realm, beatmaps, skins, replays) in memory: telemetry follows how much (fs.mb)
+  FS.mount(idbfs, { autoPersist: false }, ROOT);
+  // Timeout prevents WebKit/Safari IndexedDB cursor glitches from hanging boot indefinitely at runtime-created.
+  const syncRes = await Promise.race([
+    new Promise((res) => {
+      try { FS.syncfs(true, (err) => res({ ok: !err, err })); }
+      catch (err) { res({ ok: false, err }); }
+    }),
+    new Promise((res) => setTimeout(() => res({ ok: false, timeout: true }), 10000)),
+  ]);
+  if (syncRes.timeout) {
+    console.warn('[launch] IndexedDB syncfs(true) timed out after 10 s, continuing in memory');
+  } else {
+    if (syncRes.err) console.warn('[launch] IndexedDB syncfs(true) warning:', syncRes.err);
+    persistent = true;
+  }
+  // One-time cleanup: online.db (86 MB) is disabled on browser builds so it does not stay resident in IDBFS RAM.
+  for (const stale of [`${ROOT}/xc-osu/online.db`, `${ROOT}/xc-osu/online.db.bz2`]) {
+    try { FS.unlink(stale); fsDirty = true; say(`removed legacy ${stale}`); } catch { }
+  }
+  // Mount OPFS for content-addressed game files (/xc/xc-osu/files/*) and transparently migrate any legacy IDBFS copies.
+  if (query.get('opfs') !== '0' && L.env.XC_OPFS !== '0') {
+    opfs = await openOpfs();
+    if (opfs) {
+      globalThis.xcOpfs = opfs;
+      const mig = await opfs.migrateFromIdbfs(FS, `${ROOT}/xc-osu/files`);
+      if (mig.migrated > 0) {
+        fsDirty = true;
+        say(`migrated ${mig.migrated} files (${fmtBytes(mig.bytes)}) from IDBFS to OPFS`);
+      }
+      say(`OPFS file store ready: ${opfs.count} files (${fmtBytes(opfs.bytes)}) on disk`);
+    }
+  }
+  // Track mutations under /xc so periodic syncfs is skipped when idle (avoids 200-780 ms UI stalls).
+  const underRoot = (p) => typeof p === 'string' && (p === ROOT || p.startsWith(ROOT + '/')) && !isTransientRealmPath(p);
+  const wrapFs = (name, check) => {
+    const orig = FS[name];
+    if (typeof orig !== 'function') return;
+    FS[name] = function (...args) {
+      const res = orig.apply(this, args);
+      if (check(args)) fsDirty = true;
+      return res;
+    };
+  };
+  wrapFs('write', (a) => underRoot(a[0]?.path));
+  wrapFs('msync', (a) => underRoot(a[0]?.path));
+  wrapFs('allocate', (a) => underRoot(a[0]?.path));
+  wrapFs('truncate', (a) => underRoot(typeof a[0] === 'string' ? a[0] : a[0]?.path));
+  wrapFs('ftruncate', (a) => { try { return underRoot(FS.getStream?.(a[0])?.path); } catch { return true; } });
+  wrapFs('unlink', (a) => underRoot(a[0]));
+  wrapFs('mkdir', (a) => underRoot(a[0]));
+  wrapFs('rmdir', (a) => underRoot(a[0]));
+  wrapFs('mknod', (a) => underRoot(a[0]));
+  wrapFs('rename', (a) => underRoot(a[0]) || underRoot(a[1]));
+  wrapFs('create', (a) => underRoot(typeof a[0] === 'string' ? a[0] : (a[0]?.mount?.mountpoint === ROOT ? ROOT : '')));
+  // IDBFS holds every stored file (realm, settings) in memory; OPFS keeps /files on disk.
   const fsWalk = () => {
     const w0 = performance.now(), r = { files: 0, bytes: 0, big: 0 };
     const walk = (p) => {
       for (const n of FS.readdir(p)) {
         if (n === '.' || n === '..') continue;
-        const f = p + '/' + n, st = FS.stat(f);
+        const f = p + '/' + n;
+        let st;
+        try { st = FS.stat(f); } catch { continue; }
         if (FS.isDir(st.mode)) walk(f); else { r.files++; r.bytes += st.size; if (st.size > r.big) r.big = st.size; }
       }
     };
@@ -275,11 +423,11 @@ try {
     return { files: r.files, mb: Math.round(r.bytes / 1048576), bigMb: Math.round(r.big / 1048576), walkMs: Math.round(performance.now() - w0) };
   };
   let fsStats = fsWalk();
-  const files = fsStats.files;
-  globalThis.xcFsStats = () => ({ ...fsStats, ...(globalThis.xcFsSync ? { syncMs: globalThis.xcFsSync.last, syncMax: globalThis.xcFsSync.max } : {}) });
-  setInterval(() => (globalThis.requestIdleCallback || setTimeout)(() => { fsStats = fsWalk(); }), 120000);
+  const files = fsStats.files + (opfs ? opfs.count : 0);
+  globalThis.xcFsStats = () => ({ ...fsStats, ...(opfs ? { opfs: opfs.getStats() } : {}), ...(globalThis.xcFsSync ? { syncMs: globalThis.xcFsSync.last, syncMax: globalThis.xcFsSync.max, syncN: globalThis.xcFsSync.n, syncSkipIdle: globalThis.xcFsSync.skippedIdle, syncSkipPlay: globalThis.xcFsSync.skippedPlaying } : {}) });
+  setInterval(() => { if (!isPlaying) (globalThis.requestIdleCallback || setTimeout)(() => { fsStats = fsWalk(); }); }, 120000);
   const persisted = await navigator.storage?.persist?.().catch(() => false);
-  say(`IndexedDB storage mounted at ${ROOT}: ${files} files (${fsStats.mb} MB) loaded in ${(performance.now() - s0).toFixed(0)} ms (persistent: ${!!persisted})`);
+  say(`IndexedDB storage mounted at ${ROOT}: ${fsStats.files} IDBFS files (${fsStats.mb} MB)` + (opfs ? ` + ${opfs.count} OPFS files (${Math.round(opfs.bytes / 1048576)} MB)` : '') + ` loaded in ${(performance.now() - s0).toFixed(0)} ms (persistent: ${!!persisted})`);
   boot.stage('storage', 'done', t('stage.files', files));
 } catch (e) {
   console.warn('[launch] persistent storage unavailable, running in memory', e);
@@ -287,22 +435,31 @@ try {
 }
 globalThis.xcTelemetryCheckpoint?.('storage-done');
 
-let syncing = false, dirty = false;
-function flush() {
+let syncing = false, pendingSync = false, pendingForce = false;
+const fsSyncStats = { last: 0, max: 0, n: 0, skippedIdle: 0, skippedPlaying: 0 };
+globalThis.xcFsSync = { ...fsSyncStats };
+function flush(force = false) {
   if (!persistent) return;
-  if (syncing) { dirty = true; return; }
+  if (!force && !fsDirty && !deferredFlush) { fsSyncStats.skippedIdle++; globalThis.xcFsSync = { ...fsSyncStats }; return; }
+  if (!force && isPlaying) { deferredFlush = true; fsSyncStats.skippedPlaying++; globalThis.xcFsSync = { ...fsSyncStats }; return; }
+  if (syncing) { pendingSync = true; if (force) pendingForce = true; return; }
   syncing = true;
+  fsDirty = false;
+  deferredFlush = false;
   // IDBFS compares every stored file with IndexedDB on the UI thread: the duration goes to telemetry (fs.syncMs / syncMax)
   const s0 = performance.now();
   FS.syncfs(false, (err) => {
     syncing = false;
     const ms = Math.round(performance.now() - s0);
-    globalThis.xcFsSync = { last: ms, max: Math.max(ms, globalThis.xcFsSync?.max || 0), n: (globalThis.xcFsSync?.n || 0) + 1 };
-    if (err) console.warn('syncfs', err.errno, err.code, err.message, err.stack);
-    if (dirty) { dirty = false; flush(); }
+    fsSyncStats.last = ms;
+    if (ms > fsSyncStats.max) fsSyncStats.max = ms;
+    fsSyncStats.n++;
+    globalThis.xcFsSync = { ...fsSyncStats };
+    if (err) { fsDirty = true; console.warn('syncfs', err.errno, err.code, err.message, err.stack); }
+    if (pendingSync) { const pf = pendingForce; pendingSync = false; pendingForce = false; flush(pf); }
   });
 }
-setInterval(flush, 15000);
+setInterval(() => flush(false), 15000);
 
 // ---------------------------------------------------------------- audio output (xcbass -> AudioWorklet)
 let audioCtx = null;
@@ -321,14 +478,17 @@ globalThis.xcAudioInit = async (memory, ring, ctrl, cap, rate) => {
     numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2],
     processorOptions: { buffer, ring, ctrl, cap, voices: ctrlView[7] >>> 0 },
   });
-  // direct voices read sample PCM anywhere in the wasm memory: when it grows, hand the larger view to the worklet
+  // direct voices read sample PCM anywhere in the wasm memory: push the larger view immediately on demand (xcbass) + 250 ms fallback
+  const NVOICE = 64;
   const currentBuffer = () => (memory ? memory.buffer : (rt.Module.wasmMemory?.buffer ?? rt.Module.HEAPU8.buffer));
   let sentLength = buffer.byteLength;
-  setInterval(() => {
+  const syncMemory = () => {
     const b = currentBuffer();
     if (b.byteLength > sentLength) { sentLength = b.byteLength; node.port.postMessage({ buffer: b }); }
-  }, 250);
-  const voicesView = ctrlView[7] ? new Int32Array(buffer, ctrlView[7] >>> 0, 8 + 32 * 8 + 128) : null;
+  };
+  globalThis.xcAudioSyncMemory = syncMemory;
+  setInterval(syncMemory, 250);
+  const voicesView = ctrlView[7] ? new Int32Array(buffer, ctrlView[7] >>> 0, 8 + NVOICE * 8 + 128) : null;
   // ?mute: silent output for test runs (the audio clock keeps running)
   if (query.has('mute')) { const silent = audioCtx.createGain(); silent.gain.value = 0; node.connect(silent).connect(audioCtx.destination); }
   else node.connect(audioCtx.destination);
@@ -381,7 +541,7 @@ globalThis.xcAudioInit = async (memory, ring, ctrl, cap, rate) => {
     const written = Atomics.load(voicesView, 3);
     if (written - logRead > 64) logRead = written - 64;
     for (; logRead < written; logRead++) {
-      const k = 8 + 32 * 8 + (logRead & 63) * 2;
+      const k = 8 + NVOICE * 8 + (logRead & 63) * 2;
       const reqUs = voicesView[k], frame = voicesView[k + 1] >>> 0;
       const heardAt = performance.timeOrigin + ts.performanceTime + (frame / audioCtx.sampleRate - ts.contextTime) * 1000;
       let d = (heardAt % 1e6) * 1000 - reqUs;
@@ -478,10 +638,16 @@ const ui = installUi(rt, canvas, {
     // safety net: if the intro marker never shows up (log format change), don't keep the game hidden forever
     fallback = setTimeout(() => { if (!boot.done && !boot.gate) { say('no intro marker after 120 s, showing the game anyway'); boot.finish(); } }, 120000);
   },
-  onHidden: flush,
+  onPlaying: (playing) => {
+    isPlaying = !!playing;
+    clearTimeout(postPlayFlush);
+    if (!isPlaying && (deferredFlush || fsDirty))
+      postPlayFlush = setTimeout(() => flush(false), 1500);
+  },
+  onHidden: () => { if (fsDirty || deferredFlush) flush(true); },
   onFirstGesture: () => { globalThis.xcAudioResume?.(); },
   onExit: (code, msg) => {
-    flush();
+    if (fsDirty || deferredFlush) flush(true);
     if (code) {
       console.error('[launch] xc-osu! crashed:\n' + msg);
       globalThis.xcTelemetryCrash?.('exit', { code, text: msg });
@@ -494,6 +660,7 @@ const ui = installUi(rt, canvas, {
     try { FS.mkdir(dir); } catch { }
     const path = `${dir}/${Date.now()}-${file.name.replace(/[\\/]/g, '_')}`;
     FS.writeFile(path, new Uint8Array(await file.arrayBuffer()));
+    fsDirty = true;
     return path;
   },
   download: (path) => {
@@ -508,7 +675,7 @@ const ui = installUi(rt, canvas, {
   },
 });
 
-globalThis.xcFlushStorage = flush;
+globalThis.xcFlushStorage = () => flush(true);
 boot.stage('host', 'active');
 say(`starting the game (${((performance.now() - t0) / 1000).toFixed(2)} s after the download finished)`);
 globalThis.xcTelemetryCheckpoint?.('main-start');

@@ -237,24 +237,23 @@ namespace osu.Framework.Platform.Web
         {
         }
 
-        private sealed unsafe class NativeBufferStream : UnmanagedMemoryStream
+        internal sealed unsafe class NativeBufferStream : UnmanagedMemoryStream
         {
-            private byte* buffer;
+            private IntPtr bufferPtr;
 
             public NativeBufferStream(byte* buffer, int length)
                 : base(buffer, length)
             {
-                this.buffer = buffer;
+                bufferPtr = (IntPtr)buffer;
             }
 
             protected override void Dispose(bool disposing)
             {
                 base.Dispose(disposing);
 
-                byte* p = buffer;
-                buffer = null;
-                if (p != null)
-                    NativeMemory.Free(p);
+                IntPtr p = Interlocked.Exchange(ref bufferPtr, IntPtr.Zero);
+                if (p != IntPtr.Zero)
+                    NativeMemory.Free((void*)p);
             }
 
             ~NativeBufferStream()

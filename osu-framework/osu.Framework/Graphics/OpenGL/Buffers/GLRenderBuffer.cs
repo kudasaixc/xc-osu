@@ -49,13 +49,14 @@ namespace osu.Framework.Graphics.OpenGL.Buffers
             // See: https://www.khronos.org/registry/OpenGL/extensions/EXT/EXT_multisampled_render_to_texture.txt
             //    + https://developer.apple.com/library/archive/documentation/3DDrawing/Conceptual/OpenGLES_ProgrammingGuide/WorkingwithEAGLContexts/WorkingwithEAGLContexts.html
             // OpenGL ES allows the driver to discard renderbuffer contents after they are presented to the screen, so the storage must always be re-initialised for embedded devices.
-            // Such discard does not exist on non-embedded platforms, so they are only re-initialised when required.
-            if (renderer.IsEmbedded || internalSize.X < size.X || internalSize.Y < size.Y)
+            // WebGL2 reports OpenGL ES 3.0 (IsEmbedded == true) even on desktop ANGLE/Metal/GL, where renderbuffer storage is persistent:
+            // re-calling RenderbufferStorage every frame destroys/reallocates the backing texture on every BufferedContainer.
+            if ((renderer.IsEmbedded && !RuntimeInfo.IsBrowser) || internalSize.X < size.X || internalSize.Y < size.Y)
             {
                 GL.BindRenderbuffer(RenderbufferTarget.Renderbuffer, renderBuffer);
                 GL.RenderbufferStorage(RenderbufferTarget.Renderbuffer, format, (int)Math.Ceiling(size.X), (int)Math.Ceiling(size.Y));
 
-                if (!renderer.IsEmbedded)
+                if (!renderer.IsEmbedded || RuntimeInfo.IsBrowser)
                 {
                     memoryLease?.Dispose();
                     memoryLease = NativeMemoryTracker.AddMemory(this, (long)(size.X * size.Y * sizePerPixel));

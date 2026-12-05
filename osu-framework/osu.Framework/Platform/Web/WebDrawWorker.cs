@@ -135,7 +135,8 @@ namespace osu.Framework.Platform.Web
             contextReady.Set();
 
             bool legacy = Environment.GetEnvironmentVariable("XC_DRAW_LEGACY") == "1";
-            Logger.Log($"Draw worker running (GL context {handle}, {(legacy ? "awaited rAF" : "direct rAF pump")})");
+            Logger.Log($"Draw worker running (GL context {handle}, {(legacy ? "awaited rAF" : "direct rAF pump")})", level: LogLevel.Important);
+            Console.WriteLine($"[launch] draw worker: {(legacy ? "awaited rAF" : "direct rAF pump")}");
 
             if (!legacy)
             {

@@ -38,7 +38,7 @@ namespace osu.Framework.Platform.Web
 
         public override IEnumerable<string> UserStoragePaths => new[] { STORAGE_ROOT };
 
-        public override Storage GetStorage(string path) => new NativeStorage(path, this);
+        public override Storage GetStorage(string path) => new WebNativeStorage(path, this);
 
         protected override Storage GetDefaultGameStorage() => GetStorage(STORAGE_ROOT).GetStorageForDirectory(Name);
 
@@ -110,6 +110,7 @@ namespace osu.Framework.Platform.Web
 
         private readonly double? maxDrawHz = launchHz("XC_MAX_DRAW_HZ");
         private readonly double? maxUpdateHz = launchHz("XC_MAX_UPDATE_HZ");
+        private readonly double? forcedAudioHz = launchHz("XC_AUDIO_HZ");
         private static readonly bool menu_update_cap = Environment.GetEnvironmentVariable("XC_MENU_UPDATE_CAP") != "0";
         private static readonly bool draw_node_pacing = Environment.GetEnvironmentVariable("XC_DRAWNODE_PACING") != "0";
 
@@ -117,7 +118,8 @@ namespace osu.Framework.Platform.Web
 
         /// <summary>
         /// Notifies the web host whether active gameplay is running. Outside gameplay, update rate is matched closer
-        /// to display refresh to free CPU/TDP headroom for the draw worker and integrated GPUs.
+        /// to display refresh to free CPU/TDP headroom for the draw worker and integrated GPUs; during gameplay, audio
+        /// thread polling is raised to 1000 Hz to minimise hitsound scheduling latency.
         /// </summary>
         public void SetPlaying(bool playing)
         {
@@ -125,6 +127,11 @@ namespace osu.Framework.Platform.Web
                 return;
 
             isPlaying = playing;
+            WebNative.UiCall(UiOp.SetPlaying, playing ? 1 : 0);
+
+            if (forcedAudioHz == null && AudioThread != null)
+                AudioThread.ActiveHz = playing ? 1000 : 500;
+
             RefreshFrameSyncMode();
         }
 
@@ -156,19 +163,26 @@ namespace osu.Framework.Platform.Web
                 return;
             }
 
+            double measuredRefresh = 0;
+            double rafPeriod = WebDrawWorker.EstimatedRafPeriodMs;
+            if (rafPeriod >= 1.0 && rafPeriod <= 100.0)
+                measuredRefresh = 1000.0 / rafPeriod;
+
+            double refresh = Math.Max(Window?.CurrentDisplayMode.Value.RefreshRate ?? 60, measuredRefresh);
+            if (refresh <= 0) refresh = 60;
+
             if (!isPlaying && menu_update_cap)
             {
                 // Always keep update at least 2x display refresh (min 120 Hz): matching 1x refresh (60 Hz)
                 // beats against async rAF (DrawReadTimeout=0) and drops ~15-20% of frames as empty repeats.
-                double refresh = Window?.CurrentDisplayMode.Value.RefreshRate ?? 60;
-                if (refresh <= 0) refresh = 60;
                 updateHz = Math.Min(updateHz, Math.Clamp(refresh * 2, 120, 180));
             }
             else
             {
-                // Native unlimited mode can rebuild the entire UI/draw tree ~1000 times per second
-                // for a 60 Hz canvas. Leave CPU time for the draw worker, asset loading and browser.
-                updateHz = Math.Min(updateHz, 240);
+                // Match high-refresh displays up to 360 Hz during gameplay so 360 Hz monitors don't beat against
+                // a 240 Hz update cap (~35% empty repeated frames), while keeping a floor of 240 Hz on 60-240 Hz panels.
+                double playCap = Math.Clamp(Math.Ceiling(refresh), 240, 360);
+                updateHz = Math.Min(updateHz, playCap);
             }
         }
 
@@ -177,11 +191,10 @@ namespace osu.Framework.Platform.Web
             base.SetupForRun();
 
             // XC_AUDIO_HZ: the audio thread polls every track / sample / mixer each frame (1000 Hz by default, ~20 % of a core
-            // on a laptop). Mixing itself runs in xcbass and the AudioWorklet; defaulting to 500 Hz frees ~10 % of a core on
-            // integrated-graphics laptops with at most 1 ms additional sample scheduling delay.
-            double audioHz = launchHz("XC_AUDIO_HZ") ?? 500;
+            // on a laptop). Mixing itself runs in xcbass and the AudioWorklet; defaulting to 500 Hz in menus (and 1000 Hz
+            // during gameplay via SetPlaying) frees CPU in menus without adding hitsound scheduling latency in play.
+            double audioHz = forcedAudioHz ?? (isPlaying ? 1000 : 500);
             AudioThread.ActiveHz = Math.Clamp(audioHz, 250, 1000);
-            Logger.Log($"launcher: audio thread at {AudioThread.ActiveHz} Hz");
 
             // XC_LOG: "verbose" = everything for the whole session, "boot" = everything until the menu shows up (the launch
             // screen renders those lines), anything else = Important and above. XC_VERBOSE_LOG=1 (?log) is the legacy switch.
@@ -218,7 +231,8 @@ namespace osu.Framework.Platform.Web
                 else Console.WriteLine(line);
             };
 
-            Logger.Log($"xc-osu! web host starting ({Environment.ProcessorCount} logical cores, {Environment.Version})");
+            Logger.Log($"xc-osu! web host starting ({Environment.ProcessorCount} logical cores, {Environment.Version})", level: LogLevel.Important);
+            Logger.Log($"launcher: audio thread at {AudioThread.ActiveHz} Hz" + (forcedAudioHz == null ? " (1000 Hz in gameplay)" : string.Empty), level: LogLevel.Important);
         }
 
         protected override IEnumerable<InputHandler> CreateAvailableInputHandlers()
@@ -228,6 +242,31 @@ namespace osu.Framework.Platform.Web
             yield return new WebPenHandler();
             yield return new MouseHandler();
             yield return new TouchHandler();
+        }
+    }
+
+    internal sealed class WebNativeStorage : NativeStorage
+    {
+        private readonly GameHost? host;
+
+        public WebNativeStorage(string path, GameHost? host = null)
+            : base(path, host)
+        {
+            this.host = host;
+        }
+
+        public override Storage GetStorageForDirectory(string path)
+        {
+            ArgumentNullException.ThrowIfNull(path);
+
+            string trimmed = path.Trim('/', '\\');
+            if (string.Equals(trimmed, "files", StringComparison.Ordinal) && WebOpfsStorage.IsAvailable)
+            {
+                string fullPath = GetFullPath(path, createIfNotExisting: false);
+                return WebOpfsStorage.GetOrCreate(fullPath, host);
+            }
+
+            return base.GetStorageForDirectory(path);
         }
     }
 

@@ -69,6 +69,9 @@ namespace osu.Game.IO
         public override IEnumerable<string> GetFiles(string path, string pattern = "*") =>
             ToLocalRelative(UnderlyingStorage.GetFiles(MutatePath(path), pattern));
 
+        public override Stream CreateFileSafely(string path) =>
+            UnderlyingStorage.CreateFileSafely(MutatePath(path));
+
         public override Stream GetStream(string path, FileAccess access = FileAccess.Read, FileMode mode = FileMode.OpenOrCreate) =>
             UnderlyingStorage.GetStream(MutatePath(path), access, mode);
 
@@ -81,6 +84,11 @@ namespace osu.Game.IO
         public override Storage GetStorageForDirectory(string path)
         {
             ArgumentException.ThrowIfNullOrEmpty(path);
+
+            // xc-osu!: delegate the content-addressed "files" directory directly to the underlying storage
+            // so WebNativeStorage can hand back WebOpfsStorage on browser without WrappedStorage hiding it.
+            if (OperatingSystem.IsBrowser() && string.IsNullOrEmpty(subPath) && string.Equals(path.Trim('/', '\\'), "files", StringComparison.Ordinal))
+                return UnderlyingStorage.GetStorageForDirectory(path);
 
             if (!path.EndsWith(Path.DirectorySeparatorChar))
                 path += Path.DirectorySeparatorChar;

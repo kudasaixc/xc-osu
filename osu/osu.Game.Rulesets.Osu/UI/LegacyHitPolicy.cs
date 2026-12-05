@@ -2,6 +2,7 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using osu.Game.Rulesets.Objects;
 using osu.Game.Rulesets.Objects.Drawables;
@@ -38,8 +39,17 @@ namespace osu.Game.Rulesets.Osu.UI
             if (HitObjectContainer == null)
                 throw new InvalidOperationException($"{nameof(HitObjectContainer)} should be set before {nameof(CheckHittable)} is called.");
 
-            var aliveObjects = HitObjectContainer.AliveObjects.ToList();
-            int index = aliveObjects.IndexOf(hitObject);
+            IReadOnlyList<DrawableHitObject> aliveObjects = HitObjectContainer.AliveObjects as IReadOnlyList<DrawableHitObject> ?? HitObjectContainer.AliveObjects.ToList();
+            int index = -1;
+
+            for (int i = 0; i < aliveObjects.Count; i++)
+            {
+                if (aliveObjects[i] == hitObject)
+                {
+                    index = i;
+                    break;
+                }
+            }
 
             if (index > 0)
             {
@@ -51,8 +61,9 @@ namespace osu.Game.Rulesets.Osu.UI
             if (result == HitResult.None)
                 return ClickAction.Shake;
 
-            foreach (DrawableHitObject testObject in aliveObjects)
+            for (int i = 0; i < aliveObjects.Count; i++)
             {
+                DrawableHitObject testObject = aliveObjects[i];
                 if (testObject.AllJudged)
                     continue;
 

@@ -3,6 +3,8 @@
 
 using System;
 using System.Buffers;
+using System.Runtime.InteropServices;
+using System.Threading;
 using osuTK.Graphics.ES30;
 using GL = osu.Framework.Platform.Web.WebGL;
 using osu.Framework.Statistics;
@@ -13,7 +15,7 @@ using SixLabors.ImageSharp.Memory;
 
 namespace osu.Framework.Graphics.OpenGL.Buffers
 {
-    internal abstract class GLVertexBuffer<T> : IVertexBuffer, IDisposable
+    internal abstract unsafe class GLVertexBuffer<T> : IVertexBuffer, IDisposable
         where T : unmanaged, IEquatable<T>, IVertex
     {
         protected static readonly int STRIDE = GLVertexUtils<T>.STRIDE;
@@ -23,6 +25,7 @@ namespace osu.Framework.Graphics.OpenGL.Buffers
 
         private Memory<T> vertexMemory;
         private IMemoryOwner<T>? memoryOwner;
+        private IntPtr nativeMemoryPtr;
 
         private bool isInitialised;
         private bool pooledDirty;
@@ -45,7 +48,7 @@ namespace osu.Framework.Graphics.OpenGL.Buffers
         /// <returns>Whether the vertex changed.</returns>
         public bool SetVertex(int vertexIndex, T vertex)
         {
-            ref var currentVertex = ref getMemory().Span[vertexIndex];
+            ref var currentVertex = ref getSpan()[vertexIndex];
             bool isNewVertex = !currentVertex.Equals(vertex);
 
             currentVertex = vertex;
@@ -69,7 +72,7 @@ namespace osu.Framework.Graphics.OpenGL.Buffers
 
             vboId = GL.GenBuffer();
             Renderer.BindArrayBuffer(vboId);
-            GL.BufferData(BufferTarget.ArrayBuffer, (IntPtr)size, ref getMemory().Span[0], usage);
+            GL.BufferData(BufferTarget.ArrayBuffer, (IntPtr)size, ref getSpan()[0], usage);
 
             GLVertexUtils<T>.SetAttributes();
         }
@@ -172,26 +175,37 @@ namespace osu.Framework.Graphics.OpenGL.Buffers
             int countVertices = endIndex - startIndex;
 
             Renderer.BindArrayBuffer(vboId);
-            GL.BufferSubData(BufferTarget.ArrayBuffer, startIndex * STRIDE, (IntPtr)(countVertices * STRIDE), ref getMemory().Span[startIndex]);
+            GL.BufferSubData(BufferTarget.ArrayBuffer, startIndex * STRIDE, (IntPtr)(countVertices * STRIDE), ref getSpan()[startIndex]);
 
             FrameStatistics.Add(StatisticsCounterType.VerticesUpl, countVertices);
         }
 
-        private ref Memory<T> getMemory()
+        private Span<T> getSpan()
         {
             ThreadSafety.EnsureDrawThread();
 
             if (!InUse)
             {
-                memoryOwner = SixLabors.ImageSharp.Configuration.Default.MemoryAllocator.Allocate<T>(Size, AllocationOptions.Clean);
-                vertexMemory = memoryOwner.Memory;
+                if (RuntimeInfo.IsBrowser)
+                {
+                    // xc-osu!: allocate CPU vertex staging memory natively so VBOs never churn Mono's managed heap / LOS
+                    // or compete with the ImageSharp managed pool (eliminates 1-19 MB/frame draw allocations and major GC freezes).
+                    nativeMemoryPtr = (IntPtr)NativeMemory.AllocZeroed((nuint)Math.Max(1, Size), (nuint)sizeof(T));
+                }
+                else
+                {
+                    memoryOwner = SixLabors.ImageSharp.Configuration.Default.MemoryAllocator.Allocate<T>(Size, AllocationOptions.Clean);
+                    vertexMemory = memoryOwner.Memory;
+                }
 
                 Renderer.RegisterVertexBufferUse(this);
             }
 
             LastUseFrameIndex = Renderer.FrameIndex;
 
-            return ref vertexMemory;
+            return RuntimeInfo.IsBrowser
+                ? new Span<T>((T*)nativeMemoryPtr, Size)
+                : vertexMemory.Span;
         }
 
         public ulong LastUseFrameIndex { get; private set; }
@@ -207,6 +221,10 @@ namespace osu.Framework.Graphics.OpenGL.Buffers
                 GL.DeleteVertexArray(vaoId);
                 Renderer.NotifyVertexArrayDeleted(vaoId);
             }
+
+            IntPtr nativePtr = Interlocked.Exchange(ref nativeMemoryPtr, IntPtr.Zero);
+            if (nativePtr != IntPtr.Zero)
+                NativeMemory.Free((void*)nativePtr);
 
             memoryOwner?.Dispose();
             memoryOwner = null;

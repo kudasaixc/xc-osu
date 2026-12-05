@@ -537,7 +537,18 @@ namespace osu.Framework.Graphics.OpenGL.Textures
             if (initialisationColour == null)
                 return;
 
-            var rgbaColour = new Rgba32(new Vector4(initialisationColour.Value.R, initialisationColour.Value.G, initialisationColour.Value.B, initialisationColour.Value.A));
+            var c = initialisationColour.Value;
+
+            if (RuntimeInfo.IsBrowser && c.R == 0 && c.G == 0 && c.B == 0 && c.A == 0)
+            {
+                // WebGL2 guarantees zero-initialised texture storage when passing a null pointer.
+                // Avoids allocating and uploading multi-megabyte managed buffers on the draw thread per atlas page.
+                updateMemoryUsage(level, (long)width * height * 4);
+                GL.TexImage2D(TextureTarget2d.Texture2D, level, InternalFormat, width, height, 0, PixelFormat, PixelType, IntPtr.Zero);
+                return;
+            }
+
+            var rgbaColour = new Rgba32(new Vector4(c.R, c.G, c.B, c.A));
 
             // it is faster to initialise without a background specification if transparent black is all that's required.
             using var image = initialisationColour == null

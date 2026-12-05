@@ -43,6 +43,8 @@ namespace osu.Game.Overlays.Chat
         }
 
         private Bindable<Message> highlightedMessage;
+        private readonly Queue<Message> pendingMessages = new Queue<Message>();
+        private bool pendingScrollToEnd;
 
         [BackgroundDependencyLoader]
         private void load()
@@ -112,28 +114,26 @@ namespace osu.Game.Overlays.Chat
 
         protected virtual DaySeparator CreateDaySeparator(DateTimeOffset time) => new DaySeparator(time);
 
-        private void newMessagesArrived(IEnumerable<Message> newMessages) => Schedule(() =>
+        protected override void Update()
         {
-            if (newMessages.Min(m => m.Id) < chatLines.Max(c => c.Message.Id))
-            {
-                // there is a case (on initial population) that we may receive past messages and need to reorder.
-                // easiest way is to just combine messages and recreate drawables (less worrying about day separators etc.)
-                newMessages = newMessages.Concat(chatLines.Select(c => c.Message)).OrderBy(m => m.Id).ToList();
-                ChatLineFlow.Clear();
-            }
+            base.Update();
 
-            // Add up to last Channel.MAX_HISTORY messages
-            var displayMessages = newMessages.Skip(Math.Max(0, newMessages.Count() - Channel.MAX_HISTORY));
+            if (pendingMessages.Count > 0)
+                drainPendingMessages(6);
+        }
 
+        private void drainPendingMessages(int maxCount)
+        {
             ChatLine lastLine = chatLines.LastOrDefault();
             Message lastMessage = lastLine?.Message;
 
-            foreach (var message in displayMessages)
+            int added = 0;
+            while (added < maxCount && pendingMessages.Count > 0)
             {
+                var message = pendingMessages.Dequeue();
                 addDaySeparatorIfRequired(lastMessage, message);
 
                 ChatLine line = CreateChatLine(message);
-
                 if (line == null)
                     continue;
 
@@ -147,8 +147,15 @@ namespace osu.Game.Overlays.Chat
 
                 lastMessage = message;
                 lastLine = line;
+                added++;
             }
 
+            if (pendingMessages.Count == 0)
+                finishMessageBatch();
+        }
+
+        private void finishMessageBatch()
+        {
             var staleMessages = chatLines.Where(c => c.LifetimeEnd == double.MaxValue).ToArray();
 
             int count = staleMessages.Length - Channel.MAX_HISTORY;
@@ -163,14 +170,65 @@ namespace osu.Game.Overlays.Chat
 
             // due to the scroll adjusts from old messages removal above, a scroll-to-end must be enforced,
             // to avoid making the container think the user has scrolled back up and unwantedly disable auto-scrolling.
-            if (newMessages.Any(m => m is LocalMessage))
+            if (pendingScrollToEnd)
+            {
+                pendingScrollToEnd = false;
                 scroll.ScrollToEnd();
+            }
 
             processMessageHighlighting();
+        }
+
+        private void newMessagesArrived(IEnumerable<Message> newMessages) => Schedule(() =>
+        {
+            var incoming = newMessages as IList<Message> ?? newMessages.ToList();
+            if (incoming.Count == 0)
+                return;
+
+            long? maxExistingId = chatLines.Max(c => c.Message.Id);
+            if (pendingMessages.Count > 0)
+            {
+                long? maxPendingId = pendingMessages.Max(m => m.Id);
+                if (maxExistingId == null || (maxPendingId != null && maxPendingId > maxExistingId))
+                    maxExistingId = maxPendingId;
+            }
+
+            if (incoming.Min(m => m.Id) < maxExistingId)
+            {
+                // there is a case (on initial population) that we may receive past messages and need to reorder.
+                // easiest way is to just combine messages and recreate drawables (less worrying about day separators etc.)
+                incoming = incoming.Concat(chatLines.Select(c => c.Message)).Concat(pendingMessages).OrderBy(m => m.Id).ToList();
+                pendingMessages.Clear();
+                ChatLineFlow.Clear();
+            }
+
+            // Add up to last Channel.MAX_HISTORY messages
+            var displayMessages = incoming.Skip(Math.Max(0, incoming.Count - Channel.MAX_HISTORY));
+
+            if (incoming.Any(m => m is LocalMessage))
+                pendingScrollToEnd = true;
+
+            foreach (var message in displayMessages)
+                pendingMessages.Enqueue(message);
+
+            if (OperatingSystem.IsBrowser() && pendingMessages.Count > 8)
+                drainPendingMessages(6);
+            else
+                drainPendingMessages(int.MaxValue);
         });
 
         private void pendingMessageResolved(Message existing, Message updated) => Schedule(() =>
         {
+            if (pendingMessages.Count > 0)
+            {
+                int n = pendingMessages.Count;
+                for (int i = 0; i < n; i++)
+                {
+                    var m = pendingMessages.Dequeue();
+                    pendingMessages.Enqueue(ReferenceEquals(m, existing) ? updated : m);
+                }
+            }
+
             var found = chatLines.LastOrDefault(c => c.Message == existing);
 
             if (found != null)
@@ -222,6 +280,17 @@ namespace osu.Game.Overlays.Chat
         private void messageRemoved(Message removed) => Schedule(() =>
         {
             const double fade_time = 600;
+
+            if (pendingMessages.Count > 0)
+            {
+                int n = pendingMessages.Count;
+                for (int i = 0; i < n; i++)
+                {
+                    var m = pendingMessages.Dequeue();
+                    if (!ReferenceEquals(m, removed))
+                        pendingMessages.Enqueue(m);
+                }
+            }
 
             ChatLine removedLine = chatLines.FirstOrDefault(c => c.Message == removed);
 

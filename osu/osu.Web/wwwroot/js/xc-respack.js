@@ -14,8 +14,9 @@ const CACHE = 'xc-respack-v1';
 // (~1050 entries, 12 MB), and larger ones read again are kept in a small LRU.
 const SMALL = 64 * 1024;
 // first pages of the UI fonts (80-170 KB each): read synchronously by the update thread as soon as text is drawn
-const EAGER = /\.Fonts\.(Torus|Torus_Alternate|Venera|Inter|Noto)\.[^.]+_0\.png$/;
-const LRU_BYTES = 24 * 1024 * 1024;
+const EAGER_BASE = /\.Fonts\.(Torus|Torus_Alternate|Venera|Inter|Noto)\.[^.]+_0\.png$/;
+// on desktop, also eagerly cache UI sounds (~3 MB) and gameplay skin textures (~1.6 MB) so game threads never block on disk Blob.slice reads
+const EAGER_DESKTOP = /\.(Fonts\.(Torus|Torus_Alternate|Venera|Inter|Noto)\.[^.]+_0\.png|Samples\.UI\.|Textures\.Gameplay\.)/;
 
 /**
  * @param manifest { file, size } written by tools/respack into js/xc-respack-manifest.js
@@ -94,7 +95,10 @@ export function openResPack(manifest, opts = {}) {
     const indexLength = head.getUint32(8, true);
     dataStart = 12 + indexLength;
     const index = JSON.parse(new TextDecoder().decode(await blob.slice(12, dataStart).arrayBuffer()));
-    const wanted = index.entries.filter((e) => e[2] > 0 && (e[2] <= SMALL || (e[2] <= 512 * 1024 && EAGER.test(e[0])))).map((e) => [dataStart + e[1], e[2]]).sort((a, b) => a[0] - b[0]);
+    const iosCompat = !!(opts.iosCompat ?? globalThis.xcIosCompat);
+    const eagerRe = iosCompat ? EAGER_BASE : EAGER_DESKTOP;
+    const lruLimit = iosCompat ? 12 * 1024 * 1024 : 32 * 1024 * 1024;
+    const wanted = index.entries.filter((e) => e[2] > 0 && (e[2] <= SMALL || (e[2] <= 512 * 1024 && eagerRe.test(e[0])))).map((e) => [dataStart + e[1], e[2]]).sort((a, b) => a[0] - b[0]);
     const s0 = performance.now();
     for (let i = 0; i < wanted.length;) {
       // one slice covers consecutive small entries up to 4 MB apart
@@ -126,8 +130,9 @@ export function openResPack(manifest, opts = {}) {
         const t = performance.now();
         const buf = await blob.slice(offset, offset + length).arrayBuffer();
         if (length <= 1048576) {
+          const lruMax = (opts.iosCompat ?? globalThis.xcIosCompat) ? 12 * 1024 * 1024 : 32 * 1024 * 1024;
           lru.set(offset, new Uint8Array(buf)); lruBytes += length;
-          for (const [k, v] of lru) { if (lruBytes <= LRU_BYTES) break; lru.delete(k); lruBytes -= v.byteLength; }
+          for (const [k, v] of lru) { if (lruBytes <= lruMax) break; lru.delete(k); lruBytes -= v.byteLength; }
         }
         const ms = performance.now() - t;
         stats.reads++; stats.readBytes += buf.byteLength; stats.readMs += ms;

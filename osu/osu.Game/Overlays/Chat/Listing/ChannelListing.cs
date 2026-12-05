@@ -25,6 +25,7 @@ namespace osu.Game.Overlays.Chat.Listing
         }
 
         private SearchContainer<ChannelListingItem> flow = null!;
+        private readonly FrameStagedDrawableQueue<ChannelListingItem> pendingItems = new FrameStagedDrawableQueue<ChannelListingItem>();
 
         [Resolved]
         private OverlayColourProvider colourProvider { get; set; } = null!;
@@ -60,14 +61,38 @@ namespace osu.Game.Overlays.Chat.Listing
 
         public void UpdateAvailableChannels(IEnumerable<Channel> newChannels)
         {
-            flow.ChildrenEnumerable = newChannels.Where(c => c.Type == ChannelType.Public)
-                                                 .Select(c => new ChannelListingItem(c));
+            var items = newChannels.Where(c => c.Type == ChannelType.Public)
+                                   .Select(c =>
+                                   {
+                                       var item = new ChannelListingItem(c);
+                                       item.OnRequestJoin += channel => OnRequestJoin?.Invoke(channel);
+                                       item.OnRequestLeave += channel => OnRequestLeave?.Invoke(channel);
+                                       return item;
+                                   });
 
-            foreach (var item in flow)
+            if (OperatingSystem.IsBrowser())
             {
-                item.OnRequestJoin += channel => OnRequestJoin?.Invoke(channel);
-                item.OnRequestLeave += channel => OnRequestLeave?.Invoke(channel);
+                flow.Clear();
+                pendingItems.Replace(items);
             }
+            else
+            {
+                flow.ChildrenEnumerable = items;
+            }
+        }
+
+        protected override void Update()
+        {
+            base.Update();
+
+            for (int i = 0; i < 4 && pendingItems.Count > 0; i++)
+                pendingItems.AttachNext(item => flow.Add(item));
+        }
+
+        protected override void Dispose(bool isDisposing)
+        {
+            pendingItems.Dispose();
+            base.Dispose(isDisposing);
         }
 
         protected override void PopIn() => this.FadeIn();
