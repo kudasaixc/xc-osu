@@ -34,4 +34,4 @@ Scores are saved on any beatmap the server can identify. Performance points are 
 
 ## Storage
 
-Beatmaps are kept in your browser's storage for this site. Browsers may clear a site's storage when the disk is nearly full. To free space yourself, delete beatmaps from the game's song select.
+Beatmaps, skins and replays are stored on disk in your browser's private site storage (OPFS) so large libraries use much less browser memory. Browsers may still clear a site's storage when the disk is nearly full. You can export a backup (optionally password-protected) from the launcher's options, and delete beatmaps from the game's song select to free space.

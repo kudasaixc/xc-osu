@@ -7,7 +7,7 @@ Le délai entre l'appui sur une touche et son bruit de frappe a deux parts. Cell
 Ce que tu peux faire :
 
 - **Utilise un casque filaire ou des enceintes.** Le Bluetooth ajoute 100 ms ou plus.
-- Dans les options audio du launcher, garde la latence sur *interactive*.
+- Dans les options audio du launcher, garde la latence sur *interactive*. Par défaut, le thread audio tourne à 500 Hz dans les menus pour économiser le processeur et passe automatiquement à 1000 Hz en partie pour des sons de frappe réactifs.
 - Ferme les autres applications qui utilisent le périphérique audio en mode exclusif ou à faible latence.
 - Si les notes te semblent toujours en avance ou en retard, règle le décalage audio dans les paramètres du jeu.
 

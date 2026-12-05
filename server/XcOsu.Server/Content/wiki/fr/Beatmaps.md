@@ -34,4 +34,4 @@ Les scores sont enregistrés sur toute beatmap que le serveur sait identifier. L
 
 ## Stockage
 
-Les beatmaps sont conservées dans le stockage du navigateur pour ce site. Un navigateur peut vider le stockage d'un site quand le disque est presque plein. Pour libérer de la place toi-même, supprime des beatmaps depuis la sélection de musiques du jeu.
+Les beatmaps, skins et replays sont conservés sur disque dans le stockage privé du navigateur (OPFS) afin qu'une grande bibliothèque consomme beaucoup moins de mémoire navigateur. Un navigateur peut malgré tout vider le stockage d'un site quand le disque est presque plein. Tu peux exporter une sauvegarde (protégée par mot de passe si tu veux) depuis les options du launcher, et supprimer des beatmaps depuis la sélection de musiques du jeu pour libérer de la place.

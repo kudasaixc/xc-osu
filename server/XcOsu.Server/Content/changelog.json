@@ -1,5 +1,97 @@
 [
   {
+    "version": "2026.1205.0",
+    "date": "2026-12-05T14:53:00Z",
+    "entries": [
+      {
+        "category": "Performance",
+        "category_fr": "Performance",
+        "type": "add",
+        "major": true,
+        "title": "Beatmaps, skins and replays now live in disk-backed browser storage (OPFS) instead of staying resident in browser JavaScript memory, roughly halving browser RAM usage and migrating existing files automatically on launch",
+        "title_fr": "Les beatmaps, skins et replays sont maintenant stockés sur disque dans le stockage privé du navigateur (OPFS) au lieu de rester en mémoire JavaScript, ce qui divise environ par deux la RAM navigateur utilisée, avec migration automatique des fichiers existants au lancement"
+      },
+      {
+        "category": "Performance",
+        "category_fr": "Performance",
+        "type": "misc",
+        "major": true,
+        "title": "Drastically lower memory churn and shorter garbage-collection pauses across menus, song select and gameplay: texture uploads no longer pressure managed memory and WebGL renderbuffers are kept instead of reallocated every frame",
+        "title_fr": "Beaucoup moins d'allocations mémoire et des pauses de nettoyage nettement plus courtes dans les menus, la sélection de musiques et en jeu : les envois de textures ne saturent plus la mémoire managée et les renderbuffers WebGL ne sont plus réalloués à chaque image"
+      },
+      {
+        "category": "Performance",
+        "category_fr": "Performance",
+        "type": "misc",
+        "title": "Direct display frame pacing and up to 360 Hz gameplay logic: frames now render directly on the browser's display callback, and the gameplay update ceiling scales up to 360 Hz on high-refresh monitors for far fewer repeated frames",
+        "title_fr": "Cadencement direct sur l'écran et logique de jeu jusqu'à 360 Hz : les images sont dessinées directement sur le rafraîchissement du navigateur, et le plafond de mise à jour en partie monte jusqu'à 360 Hz sur les écrans haute fréquence pour réduire nettement les images répétées"
+      },
+      {
+        "category": "Audio",
+        "category_fr": "Audio",
+        "type": "misc",
+        "title": "Automatic audio rate: runs at 500 Hz in menus to save CPU and switches up to 1000 Hz during active gameplay for responsive hit sounds, with up to 64 simultaneous direct sound voices",
+        "title_fr": "Fréquence audio automatique : 500 Hz dans les menus pour économiser le processeur, puis passage automatique à 1000 Hz en partie pour des sons de frappe réactifs, avec jusqu'à 64 voix directes simultanées"
+      },
+      {
+        "category": "Gameplay",
+        "category_fr": "Gameplay",
+        "type": "misc",
+        "title": "Smoother dense beatmaps and replays: eliminated redundant per-hit sorting and expanded hitcircle, slider and follow-point pools to reduce allocations during heavy streams",
+        "title_fr": "Beatmaps très denses et replays plus fluides : suppression de tris redondants à chaque frappe et agrandissement des pools de cercles, sliders et points de suivi pour limiter les allocations sur les passages chargés"
+      },
+      {
+        "category": "General",
+        "category_fr": "Général",
+        "type": "fix",
+        "title": "Improved chat channel stability, archive loading and encrypted launcher backups with the new OPFS storage",
+        "title_fr": "Amélioration de la stabilité des salons de chat, de la lecture des archives et des sauvegardes chiffrées du lanceur avec le nouveau stockage OPFS"
+      }
+    ]
+  },
+  {
+    "version": "2026.1128.0",
+    "date": "2026-11-28T22:00:00Z",
+    "entries": [
+      {
+        "category": "Performance",
+        "category_fr": "Performance",
+        "type": "misc",
+        "major": true,
+        "title": "Faster WebGL2 rendering across menus, overlays and gameplay: batched graphics commands, full graphics state caching, lighter blur passes and zero-allocation texture atlas initialisation",
+        "title_fr": "Rendu WebGL2 plus rapide dans les menus, les panneaux et en partie : commandes graphiques regroupées, cache complet d'état graphique, flous plus légers et initialisation des atlas de textures sans allocation"
+      },
+      {
+        "category": "Performance",
+        "category_fr": "Performance",
+        "type": "misc",
+        "title": "Lower memory footprint and smoother background saves: dropped an unused ~86 MB beatmap metadata database from browser memory, and local saves now run only when data changed and never interrupt active gameplay",
+        "title_fr": "Empreinte mémoire réduite et sauvegardes plus fluides : suppression d'une base de métadonnées inutilisée d'environ 86 Mo de la mémoire du navigateur, et les sauvegardes locales ne tournent plus que lorsqu'il y a des changements et jamais pendant une partie"
+      },
+      {
+        "category": "Performance",
+        "category_fr": "Performance",
+        "type": "fix",
+        "title": "Smarter menu update pacing (leaving more CPU/GPU headroom on laptops and integrated graphics) and fixed a crash on high-refresh-rate displays",
+        "title_fr": "Cadencement plus malin dans les menus (davantage de marge CPU/GPU sur portables et puces graphiques intégrées) et correction d'un plantage sur les écrans à très haute fréquence"
+      }
+    ]
+  },
+  {
+    "version": "2026.1119.0",
+    "stream": "nanbeige",
+    "date": "2026-11-19T14:30:00Z",
+    "entries": [
+      {
+        "category": "Online",
+        "category_fr": "En ligne",
+        "type": "misc",
+        "title": "Updated real-time connection libraries for improved multiplayer and live-notification reliability",
+        "title_fr": "Mise à jour des bibliothèques de connexion temps réel pour une meilleure fiabilité du multijoueur et des notifications en direct"
+      }
+    ]
+  },
+  {
     "version": "2026.1118.1",
     "date": "2026-11-18T16:30:00Z",
     "entries": [

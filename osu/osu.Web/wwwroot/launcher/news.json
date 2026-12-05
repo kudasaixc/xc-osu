@@ -1,6 +1,114 @@
 {
- "updated": "2026-11-16",
+ "updated": "2026-12-05",
  "posts": [
+  {
+   "date": "2026-12-05",
+   "tag": "update",
+   "title": {
+    "fr": "Stockage sur disque (OPFS), 360 Hz et fluidité",
+    "en": "Disk-backed storage (OPFS), 360 Hz and smoothness"
+   },
+   "body": {
+    "fr": "Deux fois moins de mémoire navigateur, beaucoup moins de pauses mémoire, cadencement direct jusqu’à 360 Hz en partie, audio dynamique 500/1000 Hz et beatmaps denses plus fluides.",
+    "en": "Roughly half the browser memory, far fewer memory pauses, direct display pacing up to 360 Hz in gameplay, automatic 500/1000 Hz audio and smoother dense beatmaps."
+   },
+   "items": [
+    {
+     "fr": "Beatmaps, skins et replays stockés sur disque dans le stockage privé du navigateur (OPFS) avec migration automatique au lancement",
+     "en": "Beatmaps, skins and replays moved to disk-backed browser storage (OPFS) with automatic migration on launch"
+    },
+    {
+     "fr": "Envois de textures hors mémoire managée et renderbuffers conservés : pauses GC nettement plus courtes dans les menus et en jeu",
+     "en": "Lighter texture uploads and persistent WebGL renderbuffers: far shorter GC pauses across menus and gameplay"
+    },
+    {
+     "fr": "Cadencement direct sur l’écran et plafond de mise à jour jusqu’à 360 Hz en partie sur les écrans haute fréquence",
+     "en": "Direct display frame pacing and gameplay update rate scaling up to 360 Hz on high-refresh monitors"
+    },
+    {
+     "fr": "Thread audio automatique : 500 Hz dans les menus, 1000 Hz en partie (jusqu’à 64 voix directes simultanées)",
+     "en": "Automatic audio thread: 500 Hz in menus, 1000 Hz during active gameplay (up to 64 direct voices)"
+    },
+    {
+     "fr": "Beatmaps très denses et replays : suppression des tris redondants à chaque frappe et pools d’objets agrandis",
+     "en": "Dense beatmaps and replays: eliminated redundant per-hit sorting and expanded object pools"
+    }
+   ]
+  },
+  {
+   "date": "2026-11-28",
+   "tag": "update",
+   "title": {
+    "fr": "Rendu WebGL2 plus rapide et sauvegardes plus légères",
+    "en": "Faster WebGL2 rendering and lighter saves"
+   },
+   "body": {
+    "fr": "Commandes graphiques regroupées, flous allégés, 86 Mo de données inutilisées retirés de la mémoire et sauvegardes suspendues pendant les parties.",
+    "en": "Batched graphics commands, lighter blur passes, 86 MB of unused metadata dropped from memory and local saves paused during gameplay."
+   },
+   "items": [
+    {
+     "fr": "Regroupement des appels WebGL2, cache d’état graphique complet et effets de flou plus légers",
+     "en": "Batched WebGL2 drawing, full graphics state caching and lighter blur effects"
+    },
+    {
+     "fr": "Suppression d’une base de métadonnées inutilisée (~86 Mo) de la mémoire navigateur ; sauvegardes locales déclenchées uniquement si nécessaire et jamais en jeu",
+     "en": "Removed an unused ~86 MB metadata database from browser memory; local saves only run when changed and never interrupt play"
+    },
+    {
+     "fr": "Correction d’un plantage sur les écrans à très haute fréquence",
+     "en": "Fixed a crash on high-refresh-rate displays"
+    }
+   ]
+  },
+  {
+   "date": "2026-11-18",
+   "tag": "update",
+   "title": {
+    "fr": "Moteur plus léger, plus rapide et correctif 2FA",
+    "en": "Lighter, faster engine and 2FA fix"
+   },
+   "body": {
+    "fr": "Pack de ressources lu à la demande, plus de code compilé à l’avance, listes de beatmaps plus fluides et correction du plantage après le code 2FA.",
+    "en": "On-demand resource pack, more ahead-of-time compiled code, smoother beatmap lists and a fix for the crash after entering a 2FA code."
+   },
+   "items": [
+    {
+     "fr": "Textures, sons et musiques intégrés chargés à la demande depuis le cache : moins de RAM et démarrage plus rapide",
+     "en": "Built-in textures, sounds and tracks loaded on demand from cache: lower memory use and faster boot"
+    },
+    {
+     "fr": "Défilement plus fluide dans osu!direct et les profils, et correction du plantage après la saisie du code 2FA",
+     "en": "Smoother scrolling in osu!direct and profiles, and fixed the crash right after entering a 2FA code"
+    },
+    {
+     "fr": "Suggestion automatique du préréglage « Petite config » sur les machines modestes",
+     "en": "Automatic suggestion of the Low-end preset on modest hardware"
+    }
+   ]
+  },
+  {
+   "date": "2026-11-17",
+   "tag": "update",
+   "title": {
+    "fr": "Double authentification et améliorations du compte",
+    "en": "Two-factor authentication and account improvements"
+   },
+   "body": {
+    "fr": "Double authentification (2FA), gestion des appareils connectés et renforcement général de la sécurité du site et des comptes.",
+    "en": "Two-factor authentication (2FA), signed-in device management and general account and website security improvements."
+   },
+   "items": [
+    {
+     "fr": "Double authentification (2FA) et gestion des appareils connectés dans les réglages du compte sur le site",
+     "en": "Two-factor authentication (2FA) and signed-in device management in website account settings"
+    },
+    {
+     "fr": "Correction de l’inscription depuis le jeu et vérification anti-robot à l’inscription sur le site",
+     "en": "Fixed in-game sign-up and added anti-bot verification on website registration"
+    }
+   ]
+  },
   {
    "date": "2026-11-16",
    "tag": "update",
@@ -508,11 +616,11 @@
     "fr": "Fluidité et cadence des mises à jour",
     "en": "Smoothness and update pacing"
    },
-   "status": "partial",
+   "status": "done",
    "weight": 3,
    "note": {
-    "fr": "Instrumentation disponible ; validation en partie restante",
-    "en": "Instrumentation available; gameplay validation pending"
+    "fr": "Validé en partie jusqu’à 360 Hz sur PC ; OPFS + rendu allégé",
+    "en": "Validated in gameplay up to 360 Hz on desktop; OPFS + lighter rendering"
    }
   }
  ],
@@ -520,12 +628,12 @@
   {
    "severity": "low",
    "title": {
-    "fr": "taiko / catch / mania : tout juste arrivés",
-    "en": "taiko / catch / mania: just arrived"
+    "fr": "taiko / catch / mania : modes multijoueur rapides",
+    "en": "taiko / catch / mania: quick & ranked play"
    },
    "body": {
-    "fr": "Les beatmaps importées avant la mise à jour étaient rangées en osu! : au premier lancement, le jeu les reclasse et recalcule leurs étoiles en arrière-plan, ce qui peut prendre un moment. Quick play et ranked play restent réservés à osu!, comme sur lazer. Ces modes ont encore peu d’heures de jeu derrière eux : signale tout souci.",
-    "en": "Beatmaps imported before the update were filed as osu!: on first launch the game re-sorts them and recalculates their stars in the background, which can take a while. Quick play and ranked play stay osu!-only, as on lazer. These modes have few hours of play behind them so far: please report any problem."
+    "fr": "Les quatre modes sont jouables avec scores, pp, classements et médailles. Quick play et ranked play restent réservés à osu!, comme sur lazer.",
+    "en": "All four modes are playable with scores, pp, rankings and medals. Quick play and ranked play stay osu!-only, as on lazer."
    }
   },
   {
@@ -562,14 +670,14 @@
    }
   },
   {
-   "severity": "medium",
+   "severity": "low",
    "title": {
-    "fr": "Cadence et saccades en cours de validation",
-    "en": "Frame pacing and stutters under validation"
+    "fr": "Maps de visualisation extrêmement denses",
+    "en": "Extreme dense visualisation beatmaps"
    },
    "body": {
-    "fr": "La cible de mise à jour autour de 240 Hz n’a pas passé un contrôle précédent. Les mesures de temps des images restent dépendantes du GPU, des réglages et des transitions ; la fluidité doit encore être validée en partie.",
-    "en": "An earlier check of the update target around 240 Hz failed. Frame timings depend on GPU, settings and transitions; smoothness still needs gameplay validation."
+    "fr": "Les beatmaps de jeu normales tournent jusqu’à 360 Hz sur PC, mais les maps de visualisation extrêmes avec des centaines d’objets simultanés (type 50★+) peuvent encore limiter la cadence CPU dans un navigateur.",
+    "en": "Normal gameplay beatmaps run smoothly up to 360 Hz on desktop, but extreme visualisation maps with hundreds of simultaneous objects (50★+) can still bottleneck CPU updates in a browser."
    }
   },
   {

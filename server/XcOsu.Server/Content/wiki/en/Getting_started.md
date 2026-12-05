@@ -1,6 +1,6 @@
 # Getting started
 
-xc-osu! is the lazer client running in your browser. This page takes you from opening the site to your first play.
+xc-osu! is the lazer client running in your browser, with all four game modes (**osu!**, **osu!taiko**, **osu!catch**, and **osu!mania**). This page takes you from opening the site to your first play.
 
 ## What you need
 
@@ -25,7 +25,7 @@ Open the beatmap listing from the main menu, search, and click a beatmap to down
 
 ## Where your data is
 
-Beatmaps, skins and settings are stored by your browser, on your computer, for this site only. If you clear the site's data, use a private window, or switch browser, they are not there. Your account, scores and rank are on the server and follow you everywhere.
+Beatmaps, skins and replays are stored on disk in your browser's private site storage (OPFS), while settings and your local database live in IndexedDB, for this site only. If you clear the site's data, use a private window, or switch browser, they are not there — use the launcher's **Backups** section to export or restore a copy (optionally encrypted). Your account, scores and rank are on the server and follow you everywhere.
 
 ## Next
 

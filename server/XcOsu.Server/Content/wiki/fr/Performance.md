@@ -25,9 +25,11 @@ Les options du launcher s'appliquent au prochain lancement.
 | Option | Ce qu'elle fait | Quand la changer |
 |---|---|---|
 | Synchronisation d'image | La façon dont le jeu cadence ses images. | Garde d'abord le réglage par défaut. Essaie *VSync* en cas de déchirement ou de mouvement irrégulier. |
-| Fréquence de mise à jour | Combien de fois par seconde tourne la logique du jeu. Le plafond par défaut est de 240. | À baisser sur un processeur faible. |
+| Fréquence de mise à jour | Combien de fois par seconde tourne la logique du jeu. Par défaut, elle s'adapte à ton écran de 240 Hz jusqu'à 360 Hz en partie (et reste plus légère dans les menus pour ménager CPU/GPU). | À baisser sur un processeur faible. |
+| Fréquence du thread audio | Tourne automatiquement à 500 Hz dans les menus et passe à 1000 Hz en partie. | Passe-la à 500 Hz sur une petite machine pour libérer du processeur. |
 | Échelle de rendu | Dessine dans une résolution plus basse et étire le résultat. | À baisser sur une puce graphique faible ou un écran à très haute résolution. |
 | Carte graphique | Demande au navigateur la puce rapide ou la puce économe. | Portables à deux puces. |
+| Préréglages | Configurations toutes prêtes (*Équilibré*, *Compétitif*, *Économie batterie*, *Petite config*, *iPhone / iPad*). | Essaie *Petite config* si ta machine peine ; le launcher peut aussi te le proposer automatiquement. |
 | Mémoire | Limites et tailles de la mémoire du moteur. | Seulement si tu sais pourquoi. Les valeurs par défaut sont celles qui ont été mesurées. |
 
 ## Mesurer
@@ -41,7 +43,8 @@ Les options du launcher s'appliquent au prochain lancement.
 - Beaucoup d'onglets ouverts, ou une vidéo qui tourne dans un autre onglet.
 - Une fenêtre de navigateur à cheval sur deux écrans de fréquences différentes.
 - Les extensions qui s'injectent dans toutes les pages. Essaie un profil sans extensions.
-- Les modes d'économie de batterie, qui plafonnent la cadence du navigateur.
+- Les modes d'économie de batterie ou un portable débranché, qui plafonnent la cadence et réduisent la précision des timers du navigateur.
+- Les beatmaps de visualisation ou extrêmement denses (des centaines d'objets simultanés à l'écran), qui peuvent encore saturer le processeur dans un navigateur.
 
 ## Les premières secondes sont plus lentes
 

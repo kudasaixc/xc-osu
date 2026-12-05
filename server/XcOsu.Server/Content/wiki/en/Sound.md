@@ -7,7 +7,7 @@ The delay between a key press and its hit sound has two parts. The game's part i
 What you can do:
 
 - **Use wired headphones or speakers.** Bluetooth adds 100 ms or more.
-- In the launcher's audio options, keep latency on *interactive*.
+- In the launcher's audio options, keep latency on *interactive*. By default, the audio thread runs at 500 Hz in menus to save CPU and automatically switches to 1000 Hz during gameplay for responsive hit sounds.
 - Close other applications that use the sound device in exclusive or low-latency modes.
 - If notes feel consistently early or late, set the audio offset in the game's settings.
 

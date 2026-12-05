@@ -1,6 +1,6 @@
 # Premiers pas
 
-xc-osu! est le client lazer qui tourne dans ton navigateur. Cette page t'emmène de l'ouverture du site à ta première partie.
+xc-osu! est le client lazer qui tourne dans ton navigateur, avec les quatre modes de jeu (**osu!**, **osu!taiko**, **osu!catch** et **osu!mania**). Cette page t'emmène de l'ouverture du site à ta première partie.
 
 ## Ce qu'il te faut
 
@@ -25,7 +25,7 @@ Ouvre la liste des beatmaps depuis le menu principal, cherche, et clique sur une
 
 ## Où sont tes données
 
-Les beatmaps, les skins et les réglages sont enregistrés par ton navigateur, sur ton ordinateur, pour ce site uniquement. Si tu effaces les données du site, si tu utilises une fenêtre privée ou si tu changes de navigateur, ils n'y sont plus. Ton compte, tes scores et ton rang sont sur le serveur et te suivent partout.
+Les beatmaps, les skins et les replays sont stockés sur disque dans le stockage privé du navigateur (OPFS), tandis que les réglages et ta base locale restent dans IndexedDB, pour ce site uniquement. Si tu effaces les données du site, si tu utilises une fenêtre privée ou si tu changes de navigateur, ils n'y sont plus : utilise la section **Sauvegardes** du launcher pour exporter ou restaurer une copie (chiffrée si tu le souhaites). Ton compte, tes scores et ton rang sont sur le serveur et te suivent partout.
 
 ## Ensuite
 

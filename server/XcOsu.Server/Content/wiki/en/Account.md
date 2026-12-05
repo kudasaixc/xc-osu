@@ -15,9 +15,16 @@ Open [account settings](https://osu.xcsoftworks.com/web/home/account/edit) on th
 - your default game mode;
 - your password.
 
-## Signing in and out
+## Signing in, security and devices
 
 Signing in on the website and in the game are independent. Signing out of one leaves the other signed in.
+
+In [account settings](https://osu.xcsoftworks.com/web/home/account/edit) on the website, you can also:
+
+- confirm your email address (needed for online features and recovery);
+- turn on **two-factor authentication (2FA)** with an authenticator app;
+- view and revoke **signed-in devices**;
+- export your account data or delete your account.
 
 ## Forgotten password
 

@@ -15,9 +15,16 @@ Ouvre les [réglages du compte](https://osu.xcsoftworks.com/web/home/account/edi
 - ton mode de jeu par défaut ;
 - ton mot de passe.
 
-## Connexion et déconnexion
+## Connexion, sécurité et appareils
 
 La connexion sur le site et celle dans le jeu sont indépendantes. Se déconnecter de l'un laisse l'autre connecté.
+
+Dans les [réglages du compte](https://osu.xcsoftworks.com/web/home/account/edit) sur le site, tu peux aussi :
+
+- confirmer ton adresse e-mail (nécessaire pour les fonctions en ligne et la récupération) ;
+- activer la **double authentification (2FA)** avec une application d'authentification ;
+- consulter et révoquer tes **appareils connectés** ;
+- exporter les données de ton compte ou supprimer ton compte.
 
 ## Mot de passe oublié
 

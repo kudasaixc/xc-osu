@@ -7,17 +7,18 @@ Almost always: the browser is not using your graphics card. Follow the first sec
 ## The page stays on the loading screen
 
 - The first download is large. Give it time on a slow connection, and keep the tab in front.
+- On the first launch after a storage upgrade, migrating a large existing beatmap library to disk-backed storage (OPFS) can add a few extra seconds once.
 - Reload once. A download interrupted halfway is resumed from the cache.
 - Make sure the browser is up to date. The game needs WebGL2 and shared memory between threads, which old browsers lack.
 - Private windows have small storage limits and may fail. Use a normal window.
 
 ## "Out of memory", or the tab closes by itself
 
-The game needs a lot of memory. Close other tabs and applications. On a phone or tablet, use the iPhone / iPad preset in the launcher; some devices still cannot hold the game.
+The game needs a lot of memory. Close other tabs and applications, and try the *Low-end* preset in the launcher. On a phone or tablet, use the *iPhone / iPad* preset in the launcher; some devices still cannot hold the game.
 
 ## My beatmaps and settings disappeared
 
-They are stored by the browser for this site. They are lost if the site's data was cleared, if you are in a private window, or if you changed browser or profile. Your account and scores are not affected.
+They are stored by the browser for this site. They are lost if the site's data was cleared, if you are in a private window, or if you changed browser or profile. You can keep a backup from the launcher's *Data, backups and reset* section. Your account and scores are on the server and are not affected.
 
 ## No sound
 

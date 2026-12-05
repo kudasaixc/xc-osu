@@ -25,9 +25,11 @@ The launcher's options apply at the next launch.
 | Option | What it does | When to change it |
 |---|---|---|
 | Frame sync | How the game paces its frames. | Leave on the default first. Try *VSync* if you see tearing or uneven motion. |
-| Update rate | How often the game logic runs. The default cap is 240 per second. | Lower it on a weak processor. |
+| Update rate | How often the game logic runs. By default, gameplay scales with your display from 240 Hz up to 360 Hz (menus stay lighter to save CPU/GPU). | Lower it on a weak processor. |
+| Audio thread rate | Automatically runs at 500 Hz in menus and 1000 Hz during gameplay. | Set to 500 Hz on a slow machine to free CPU. |
 | Render scale | Draws at a lower resolution and stretches the result. | Lower it on a weak graphics chip or a very high-resolution screen. |
 | Graphics card | Asks the browser for the fast or the power-saving chip. | Laptops with two chips. |
+| Presets | Ready-made bundles (*Balanced*, *Competitive*, *Battery saver*, *Low-end*, *iPhone / iPad*). | Try *Low-end* if your machine struggles; the launcher may also suggest it automatically. |
 | Memory | Limits and sizes for the engine's memory. | Only if you know why. The defaults are the measured ones. |
 
 ## Measuring
@@ -41,7 +43,8 @@ The launcher's options apply at the next launch.
 - Many open tabs, or a video playing in another tab.
 - A browser window spread across two screens with different refresh rates.
 - Browser extensions that inject into every page. Try a profile without extensions.
-- Battery saver modes, which cap the browser's frame rate.
+- Battery saver modes or running unplugged on a laptop, which cap the browser's frame rate and make browser timers less precise.
+- Extreme visualisation or ultra-dense beatmaps with hundreds of simultaneous objects on screen, which can still bottleneck CPU updates inside a browser.
 
 ## The first seconds are slower
 
